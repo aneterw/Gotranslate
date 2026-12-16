@@ -15,3 +15,7 @@ Thumbs.db
 
 # 說明：patch/go-webview2 為 go.mod 的本地 replace 補丁，
 # 必須隨倉庫一起提交，否則他人 `go build` 會缺少補丁無法建置。
+
+# 安裝程式產物（可重建）
+dist/
+installer/output/
