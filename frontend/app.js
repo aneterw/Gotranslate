@@ -189,11 +189,20 @@ let detectTimer = null;
 
 // 統一的精確調整：任何變動（翻譯、設定勾選、結果展開/收起）都重新計算
 // 「上方固定欄位 + 所有顯示的服務 banner + 其結果欄」並設定視窗高度。
+// selectOpenGuard：下拉清單展開時（select 獲焦）暫停自動調高 —
+// 視窗大小一變，原生下拉視口就關閉（「展開就彈回去」），2026-12-16 事故。
+function selectIsActive() {
+  const ae = document.activeElement;
+  return !!(ae && ae.tagName === "SELECT");
+}
+
 async function fitWindowHeightExact() {
   // 設定頁面開啟時不自動調整高度，避免下拉選單等操作導致視窗彈回
   if ($("#settingPanel").style.display === "flex") return;
   // 內建截圖全屏選區期間不調整視窗，避免看門狗把全屏拉回內容高度
   if (shotActive) return;
+  // 語言下拉展開中不調視窗，原生下拉才會保持開啟
+  if (selectIsActive()) return;
   await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
   const content = computeContentHeight();
   if (Math.abs(content - window.innerHeight) <= 2) return;
@@ -204,6 +213,7 @@ async function fitWindowHeightExact() {
 
 function fitWindowHeight() {
   if ($("#settingPanel").style.display === "flex") return;
+  if (selectIsActive()) return;
   clearTimeout(fitTimer);
   fitTimer = setTimeout(fitWindowHeightExact, 60);
 }
@@ -215,6 +225,8 @@ const fitWindowHeightNow = fitWindowHeightExact;
 function startHeightWatch() {
   setInterval(() => {
     if ($("#settingPanel").style.display === "flex") return;
+    // 下拉清單展開中（select 聚焦）不調視窗，否則視口變動會把原生下拉關閉
+    if (selectIsActive()) return;
     const content = computeContentHeight();
     if (Math.abs(content - window.innerHeight) > 2) fitWindowHeightExact();
   }, 400);
@@ -256,6 +268,9 @@ async function initInner() {
   applyCfg(state.cfg);
   cfgLoaded = true;
   bindAutoSave();
+  // 啟動時套用置頂設定：舊版只在設定頁切換按鈕視覺狀態，從未真正對視窗
+  // 呼叫 SetAlwaysOnTop → 重開後「置頂」形同虛設（2026-12-16 事故）。
+  if (state.cfg.AlwaysOnTop) A("SetAlwaysOnTop", true).catch(() => {});
   fitWindowHeight();
   listenClipboard();
   startClipboardWatch();
@@ -981,6 +996,11 @@ function bindAutoSave() {
     if (!el) return;
     el.addEventListener("change", () => autoSave());
     if (el.tagName === "INPUT" && (el.type === "text" || el.type === "password")) el.addEventListener("input", debounce(autoSave, 600));
+  });
+  // 置頂：設定頁勾選要「即時」對視窗生效（autoSave 只存檔），並同步工具列按鈕視覺
+  $("#cfgTop").addEventListener("change", (e) => {
+    A("SetAlwaysOnTop", e.target.checked).catch(() => {});
+    $("#btnTop").classList.toggle("active", e.target.checked);
   });
 }
 

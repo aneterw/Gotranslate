@@ -59,10 +59,13 @@ func (a *App) Shutdown(ctx context.Context) {}
 // 視窗控制
 // =====================================================================
 
-// SetAlwaysOnTop 切換置頂。Wails 主視窗句柄在執行期取得；
-// 這裡用 runtime.WindowSetAlwaysOnTop（Wails 內建，跨平台可用）。
+// SetAlwaysOnTop 切換置頂。Wails runtime.WindowSetAlwaysOnTop 在 Windows
+// 端會呼叫 Win32 SetWindowPos(HWND_TOPMOST)（winc/controlbase.go），本身可用；
+// 置頂「沒交付」的真正原因是啟動時未套用存檔的 always_on_top（已在前端
+// initInner 補上呼叫 SetAlwaysOnTop(true)），2026-12-16。
 func (a *App) SetAlwaysOnTop(on bool) {
 	runtime.WindowSetAlwaysOnTop(a.ctx, on)
+	log.Printf("[window] SetAlwaysOnTop(%v)", on)
 }
 
 // SetPosition 設定視窗位置。
