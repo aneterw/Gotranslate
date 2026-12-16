@@ -1,0 +1,13 @@
+{
+  "outputfilename": "gotranslate",
+  "name": "gotranslate",
+  "frontenddir": "frontend",
+  "assetsdir": "frontend",
+  "wailsonserverdir": "frontend",
+  "frontendinstall": "",
+  "frontendbuild": "",
+  "author": {
+    "name": "GoTranslate",
+    "email": ""
+  }
+}

@@ -1,0 +1,436 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<title>GoTranslate</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="app">
+  <!-- 功能列 -->
+  <div class="toolbar">
+    <button id="btnTop" class="tool" title="置頂">
+      <svg viewBox="0 0 24 24"><path d="M12 2L3 8h18L12 2zm-9 10l9-4 9 4v8H3v-8z" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+    </button>
+    <span class="sep"></span>
+    <button id="btnClip" class="tool" title="剪貼板監聽翻譯">
+      <svg viewBox="0 0 24 24"><rect x="6" y="4" width="12" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M9 8h6M9 12h6M9 16h4" stroke="currentColor" stroke-width="2"/></svg>
+    </button>
+    <button id="btnAuto" class="tool" title="自動翻譯（免費引擎）">
+      <span class="zh">自動</span>
+    </button>
+    <button id="btnVariant" class="tool" title="文本變式（選取文字辨識）">
+      <svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h10" stroke="currentColor" stroke-width="2"/><circle cx="19" cy="17" r="2" fill="currentColor"/></svg>
+    </button>
+    <button id="btnImgOcr" class="tool" title="圖片翻譯（導入圖片 OCR）">
+      <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="8.5" cy="10" r="1.5" fill="currentColor"/><path d="M21 15l-5-5L5 21" stroke="currentColor" stroke-width="2"/></svg>
+    </button>
+    <button id="btnScreenshot" class="tool" title="截圖翻譯（內建截圖選取）">
+      <svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="3.5" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+    </button>
+    <span class="sep"></span>
+    <button id="btnClearInput" class="tool" title="清空輸入框">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2"/><path d="M9 9l6 6M15 9l-6 6" stroke="currentColor" stroke-width="2"/></svg>
+    </button>
+    <button id="btnStop" class="tool" title="停止朗讀">
+      <svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+    </button>
+    <button id="btnHistory" class="tool" title="歷史">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 7v5l3 2" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+    </button>
+    <span class="grow"></span>
+    <button id="btnService" class="tool" title="服務快速選取">
+      <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10" stroke="currentColor" stroke-width="2"/></svg>
+      <span id="serviceLabel" class="tool-label">自動</span>
+    </button>
+    <button id="btnSetting" class="tool" title="設定">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.5-2-3.4-2.3 1a7 7 0 0 0-2-1.2L14 3h-4l-.4 2.3a7 7 0 0 0-2 1.2l-2.3-1-2 3.4 2 1.5A7 7 0 0 0 6 12c0 .4 0 .8.1 1.2l-2 1.5 2 3.4 2.3-1a7 7 0 0 0 2 1.2L10 21h4l.4-2.3a7 7 0 0 0 2-1.2l2.3 1 2-3.4-2-1.5c.1-.4.1-.8.1-1.2z" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
+    </button>
+  </div>
+
+  <!-- 來源文字框 -->
+  <div class="source-area">
+    <textarea id="sourceText" placeholder="在此輸入或貼上要翻譯的文字…&#10;（自動翻譯開啟時，輸入即翻）" rows="6"></textarea>
+    <div class="source-actions">
+      <button id="btnSpeak" class="mini" title="朗讀">
+        <svg viewBox="0 0 24 24" width="14" height="14"><path d="M4 10v4h4l5 5V5L8 10H4z" fill="currentColor"/><path d="M16 8a4 4 0 0 1 0 8M18.5 5.5a8 8 0 0 1 0 13" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+        <span id="btnSpeakLabel">朗讀</span>
+      </button>
+      <button id="btnCopy" class="mini" title="複製">複製</button>
+      <button id="btnNoLine" class="mini" title="去除換行">去換行</button>
+      <button id="btnNoSpace" class="mini" title="去除空格">去空格</button>
+      <button id="btnDetect" class="mini" title="偵測來源語言" data-detected="false">偵測語言</button>
+      <button id="btnTranslate" class="mini primary" title="翻譯">翻譯</button>
+    </div>
+  </div>
+
+  <!-- 語言列 -->
+  <div class="lang-row">
+    <select id="sourceLang">
+      <option value="auto">自動識別</option>
+      <option value="zh-Hant">繁體中文</option>
+      <option value="zh-Hans">簡體中文</option>
+      <option value="en">英文</option>
+      <option value="ja">日文</option>
+      <option value="ko">韓文</option>
+      <option value="fr">法文</option>
+      <option value="de">德文</option>
+      <option value="es">西班牙文</option>
+      <option value="ru">俄文</option>
+    </select>
+    <button id="btnSwap" class="swap" title="切換來源/目標">⇄</button>
+    <select id="targetLang">
+      <option value="zh-Hant">繁體中文</option>
+      <option value="zh-Hans">簡體中文</option>
+      <option value="en">英文</option>
+      <option value="ja">日文</option>
+      <option value="ko">韓文</option>
+      <option value="fr">法文</option>
+      <option value="de">德文</option>
+      <option value="es">西班牙文</option>
+      <option value="ru">俄文</option>
+    </select>
+  </div>
+
+  <!-- 服務列：依「設定頁勾選顯示」動態產生，預先放 7 行 -->
+  <div id="serviceRows" class="service-rows">
+    <div class="svc" data-svc="google">
+      <span class="svc-icon" style="background:#22c55e">G</span>
+      <span class="svc-spin" aria-hidden="true"></span>
+      <span class="svc-name">Google（內建）</span>
+      <span class="svc-time">⏱ <span class="svc-ms">—</span></span>
+      <span class="svc-toggle">⌄</span>
+      <div class="svc-detail" style="display:none">
+        <div class="detail-actions">
+          <button class="detail-btn detail-speak" title="朗讀翻譯結果" disabled>
+            <svg viewBox="0 0 24 24" width="15" height="15"><path d="M4 10v4h4l5 5V5L8 10H4z" fill="currentColor"/><path d="M16 8a4 4 0 0 1 0 8M18.5 5.5a8 8 0 0 1 0 13" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+          </button>
+          <button class="detail-btn detail-copy" title="複製翻譯結果" disabled>
+            <svg viewBox="0 0 24 24" width="15" height="15"><rect x="8" y="8" width="12" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+          </button>
+        </div>
+        <div class="detail-text"></div>
+      </div>
+    </div>
+    <div class="svc" data-svc="caiyun">
+      <span class="svc-icon" style="background:#0ea5e9">彩</span>
+      <span class="svc-spin" aria-hidden="true"></span>
+      <span class="svc-name">彩雲（內建）</span>
+      <span class="svc-time">⏱ <span class="svc-ms">—</span></span>
+      <span class="svc-toggle">⌄</span>
+      <div class="svc-detail" style="display:none">
+        <div class="detail-actions">
+          <button class="detail-btn detail-speak" title="朗讀翻譯結果" disabled>
+            <svg viewBox="0 0 24 24" width="15" height="15"><path d="M4 10v4h4l5 5V5L8 10H4z" fill="currentColor"/><path d="M16 8a4 4 0 0 1 0 8M18.5 5.5a8 8 0 0 1 0 13" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+          </button>
+          <button class="detail-btn detail-copy" title="複製翻譯結果" disabled>
+            <svg viewBox="0 0 24 24" width="15" height="15"><rect x="8" y="8" width="12" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+          </button>
+        </div>
+        <div class="detail-text"></div>
+      </div>
+    </div>
+    <div class="svc hidden" data-svc="kingsoft">
+      <span class="svc-icon" style="background:#e11d48">金</span>
+      <span class="svc-spin" aria-hidden="true"></span>
+      <span class="svc-name">金山翻譯（內建）</span>
+      <span class="svc-time">⏱ <span class="svc-ms">—</span></span>
+      <span class="svc-toggle">⌄</span>
+      <div class="svc-detail" style="display:none">
+        <div class="detail-actions">
+          <button class="detail-btn detail-speak" title="朗讀翻譯結果" disabled>
+            <svg viewBox="0 0 24 24" width="15" height="15"><path d="M4 10v4h4l5 5V5L8 10H4z" fill="currentColor"/><path d="M16 8a4 4 0 0 1 0 8M18.5 5.5a8 8 0 0 1 0 13" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+          </button>
+          <button class="detail-btn detail-copy" title="複製翻譯結果" disabled>
+            <svg viewBox="0 0 24 24" width="15" height="15"><rect x="8" y="8" width="12" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+          </button>
+        </div>
+        <div class="detail-text"></div>
+      </div>
+    </div>
+    <div class="svc hidden" data-svc="microsoft">
+      <span class="svc-icon" style="background:#6b5bd1">文</span>
+      <span class="svc-spin" aria-hidden="true"></span>
+      <span class="svc-name">微軟翻譯（BYOK）</span>
+      <span class="svc-time">⏱ <span class="svc-ms">—</span></span>
+      <span class="svc-toggle">⌄</span>
+      <div class="svc-detail" style="display:none">
+        <div class="detail-actions">
+          <button class="detail-btn detail-speak" title="朗讀翻譯結果" disabled>
+            <svg viewBox="0 0 24 24" width="15" height="15"><path d="M4 10v4h4l5 5V5L8 10H4z" fill="currentColor"/><path d="M16 8a4 4 0 0 1 0 8M18.5 5.5a8 8 0 0 1 0 13" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+          </button>
+          <button class="detail-btn detail-copy" title="複製翻譯結果" disabled>
+            <svg viewBox="0 0 24 24" width="15" height="15"><rect x="8" y="8" width="12" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+          </button>
+        </div>
+        <div class="detail-text"></div>
+      </div>
+    </div>
+    <div class="svc hidden" data-svc="deepl">
+      <span class="svc-icon" style="background:#64748b">D</span>
+      <span class="svc-spin" aria-hidden="true"></span>
+      <span class="svc-name">DeepL（BYOK）</span>
+      <span class="svc-time">⏱ <span class="svc-ms">—</span></span>
+      <span class="svc-toggle">⌄</span>
+      <div class="svc-detail" style="display:none">
+        <div class="detail-actions">
+          <button class="detail-btn detail-speak" title="朗讀翻譯結果" disabled>
+            <svg viewBox="0 0 24 24" width="15" height="15"><path d="M4 10v4h4l5 5V5L8 10H4z" fill="currentColor"/><path d="M16 8a4 4 0 0 1 0 8M18.5 5.5a8 8 0 0 1 0 13" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+          </button>
+          <button class="detail-btn detail-copy" title="複製翻譯結果" disabled>
+            <svg viewBox="0 0 24 24" width="15" height="15"><rect x="8" y="8" width="12" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+          </button>
+        </div>
+        <div class="detail-text"></div>
+      </div>
+    </div>
+    <div class="svc hidden" data-svc="ollama">
+      <span class="svc-icon" style="background:#f59e0b">O</span>
+      <span class="svc-spin" aria-hidden="true"></span>
+      <span class="svc-name">Ollama（在地）</span>
+      <select class="svc-model" id="ollamaModel"></select>
+      <span class="svc-time">⏱ <span class="svc-ms">—</span></span>
+      <span class="svc-toggle">⌄</span>
+      <div class="svc-detail" style="display:none">
+        <div class="detail-actions">
+          <button class="detail-btn detail-speak" title="朗讀翻譯結果" disabled>
+            <svg viewBox="0 0 24 24" width="15" height="15"><path d="M4 10v4h4l5 5V5L8 10H4z" fill="currentColor"/><path d="M16 8a4 4 0 0 1 0 8M18.5 5.5a8 8 0 0 1 0 13" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+          </button>
+          <button class="detail-btn detail-copy" title="複製翻譯結果" disabled>
+            <svg viewBox="0 0 24 24" width="15" height="15"><rect x="8" y="8" width="12" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+          </button>
+        </div>
+        <div class="detail-text"></div>
+      </div>
+    </div>
+    <div class="svc hidden" data-svc="ai">
+      <span class="svc-icon" style="background:#a855f7">AI</span>
+      <span class="svc-spin" aria-hidden="true"></span>
+      <span class="svc-name">AI 翻譯（OpenAI 相容）</span>
+      <span class="svc-time">⏱ <span class="svc-ms">—</span></span>
+      <span class="svc-toggle">⌄</span>
+      <div class="svc-detail" style="display:none">
+        <div class="detail-actions">
+          <button class="detail-btn detail-speak" title="朗讀翻譯結果" disabled>
+            <svg viewBox="0 0 24 24" width="15" height="15"><path d="M4 10v4h4l5 5V5L8 10H4z" fill="currentColor"/><path d="M16 8a4 4 0 0 1 0 8M18.5 5.5a8 8 0 0 1 0 13" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+          </button>
+          <button class="detail-btn detail-copy" title="複製翻譯結果" disabled>
+            <svg viewBox="0 0 24 24" width="15" height="15"><rect x="8" y="8" width="12" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+          </button>
+        </div>
+        <div class="detail-text"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 設定面板 -->
+<div id="settingPanel" class="panel" style="display:none">
+  <div class="panel-card">
+    <div class="panel-head">
+      <span>設定</span>
+      <button id="btnCloseSetting" class="close">×</button>
+    </div>
+    <div class="panel-body">
+    <section>
+      <h3>顯示在介面的服務</h3>
+      <p class="hint">勾選要顯示在下方服務列的翻譯引擎；「自動翻譯」會並行跑所有勾選的：</p>
+      <div class="svc-pick-grid">
+        <label class="chk"><input type="checkbox" id="cfgSvcGoogle" class="svcPick"> <b>Google</b>（免 key）</label>
+        <label class="chk"><input type="checkbox" id="cfgSvcCaiyun" class="svcPick"> <b>彩雲</b>（免 key）</label>
+        <label class="chk"><input type="checkbox" id="cfgSvcKingsoft" class="svcPick"> <b>金山</b>（免 key）</label>
+        <label class="chk"><input type="checkbox" id="cfgSvcMicrosoft" class="svcPick"> 微軟（需 Key）</label>
+        <label class="chk"><input type="checkbox" id="cfgSvcDeepl" class="svcPick"> DeepL（需 Key）</label>
+        <label class="chk"><input type="checkbox" id="cfgSvcOllama" class="svcPick"> Ollama（在地）</label>
+        <label class="chk"><input type="checkbox" id="cfgSvcAi" class="svcPick"> AI（OpenAI 相容）</label>
+      </div>
+    </section>
+    <section>
+      <h3>介面</h3>
+      <div class="row">
+        <label>介面字型</label>
+        <div class="model-picker">
+          <button id="btnListFonts" class="btn" type="button">列字型</button>
+          <select id="cfgFontFamily" style="display:none"><option value="">（系統預設）</option></select>
+        </div>
+      </div>
+    </section>
+    <section>
+      <h3>翻譯</h3>
+      <label class="chk"><input type="checkbox" id="cfgAutoTranslate"> 自動翻譯（輸入即翻）</label>
+      <label class="chk"><input type="checkbox" id="cfgTop"> 置頂顯示</label>
+      <label class="chk"><input type="checkbox" id="cfgClipWatch"> 剪貼板監聽翻譯</label>
+      <div class="row">
+        <label>歷史上限</label>
+        <input type="number" id="cfgHistoryLimit" min="1" max="1000">
+      </div>
+      <div class="row">
+        <label>微軟 Key</label>
+        <input type="password" id="cfgMsKey" placeholder="Azure 金鑰">
+      </div>
+      <div class="row">
+        <label>微軟端點</label>
+        <input type="text" id="cfgMsEndpoint" placeholder="https://api.cognitive.microsofttranslator.com">
+      </div>
+      <div class="row">
+        <label>微軟區域</label>
+        <input type="text" id="cfgMsRegion" placeholder="southeastasia">
+      </div>
+      <div class="row">
+        <label>DeepL Key</label>
+        <input type="password" id="cfgDeeplKey" placeholder="DeepL 金鑰">
+      </div>
+      <div class="row">
+        <label>Ollama 端點</label>
+        <input type="text" id="cfgOllamaBase" placeholder="http://localhost:11434">
+      </div>
+       <div class="row">
+         <label>Ollama 模型</label>
+         <input type="text" id="cfgOllamaModel" placeholder="llama3.2">
+       </div>
+       <div class="row">
+         <label>在地模型清單</label>
+         <div class="model-picker">
+           <button id="btnListOllamaModels" class="btn" type="button">搜尋模型</button>
+           <select id="cfgOllamaModelPick" style="display:none"><option value="">（選擇模型）</option></select>
+         </div>
+       </div>
+      <div class="row">
+        <label>OCR 引擎</label>
+        <select id="cfgOcrEngine">
+          <option value="windows">Windows 內建（免下載）</option>
+          <option value="rapid">RapidOCR（PP-OCR，需下載模型）</option>
+        </select>
+      </div>
+      <div class="row">
+        <label>OCR 下載</label>
+        <div class="model-picker">
+          <button id="btnDownloadRapid" class="btn" type="button">下載 RapidOCR（約 48MB）</button>
+          <span id="rapidStatus" class="hist-meta"></span>
+        </div>
+      </div>
+      <div class="row">
+        <label>AI Base URL</label>
+        <input type="text" id="cfgLlmBase" placeholder="https://api.openai.com/v1">
+      </div>
+       <div class="row">
+         <label>AI Key</label>
+         <input type="password" id="cfgLlmKey">
+       </div>
+       <div class="row">
+         <label>模型清單</label>
+         <div class="model-picker">
+           <button id="btnListAiModels" class="btn" type="button">搜尋模型</button>
+           <select id="cfgLlmModelPick" style="display:none"><option value="">（選擇模型）</option></select>
+         </div>
+       </div>
+      <div class="row">
+        <label>AI 模型</label>
+        <input type="text" id="cfgLlmModel" placeholder="gpt-4o-mini">
+      </div>
+    </section>
+    <section>
+      <h3>朗讀</h3>
+      <div class="row">
+        <label>引擎</label>
+        <select id="cfgTtsEngine">
+          <option value="sapi">SAPI（系統音）</option>
+          <option value="edge">Edge TTS（串流）</option>
+        </select>
+      </div>
+      <div id="ttsSapiRows">
+      <div class="row">
+        <label>語音模式</label>
+        <select id="cfgTtsVoiceMode">
+          <option value="auto">自動（偵測語言自動選聲音）</option>
+          <option value="fixed">預設語音（固定一個聲音）</option>
+          <option value="per_lang">各語言指定聲音</option>
+        </select>
+      </div>
+      <div class="row" id="ttsFixedVoiceRow">
+        <label>預設語音</label>
+        <div class="model-picker">
+          <button id="btnListTtsVoices" class="btn" type="button">列語音</button>
+          <select id="cfgTtsVoice"><option value="auto">（系統預設）</option></select>
+        </div>
+      </div>
+      <div class="row" id="ttsPerLangVoiceRow" style="display:none">
+        <label>中文語音</label>
+        <div class="model-picker">
+          <button id="btnListTtsVoicesZh" class="btn" type="button">列語音</button>
+          <select id="cfgTtsVoiceZh"><option value="">（自動選擇）</option></select>
+        </div>
+      </div>
+      <div class="row" id="ttsPerLangVoiceRowEn" style="display:none">
+        <label>英文語音</label>
+        <div class="model-picker">
+          <button id="btnListTtsVoicesEn" class="btn" type="button">列語音</button>
+          <select id="cfgTtsVoiceEn"><option value="">（自動選擇）</option></select>
+        </div>
+      </div>
+      <div class="row" id="ttsPerLangVoiceRowJa" style="display:none">
+        <label>日文語音</label>
+        <div class="model-picker">
+          <button id="btnListTtsVoicesJa" class="btn" type="button">列語音</button>
+          <select id="cfgTtsVoiceJa"><option value="">（自動選擇）</option></select>
+        </div>
+      </div>
+      <p class="hint" style="margin:4px 0 0">SAPI 若聽起來是機器人硬音，可另裝 <a href="#" id="lnkSapiAdapter">NaturalVoiceSAPIAdapter</a>（開源），讓舊 SAPI 也能使用 Windows 自然語音；安裝後重開本 APP 即可被偵測到。</p>
+      </div>
+      <div class="row" id="ttsEdgeVoiceRow" style="display:none">
+        <label>Edge 語音</label>
+        <div class="model-picker">
+          <button id="btnListEdgeVoices" class="btn" type="button">列語音</button>
+          <select id="cfgTtsEdgeVoice"><option value="">（自動選擇）</option></select>
+        </div>
+      </div>
+      <div class="row" id="ttsPlayerRow" style="display:none">
+        <label>Edge 播放器</label>
+        <select id="cfgTtsPlayer">
+          <option value="webview">內建 WebView（APP 內播放）</option>
+          <option value="mpv">MPV（外部播放器）</option>
+          <option value="system">系統預設播放器</option>
+        </select>
+      </div>
+      <div class="row">
+        <label>速度</label>
+        <select id="cfgTtsSpeed">
+          <option value="0.85">0.85x</option>
+          <option value="1">1x</option>
+          <option value="1.15" selected>1.15x</option>
+          <option value="1.3">1.3x</option>
+          <option value="1.5">1.5x</option>
+        </select>
+      </div>
+    </section>
+    <section>
+      <h3>歷史</h3>
+      <button id="btnClearHistory" class="btn">清除歷史</button>
+    </section>
+    <div class="panel-foot">
+      <button id="btnSaveSetting" class="btn primary">儲存</button>
+      <button id="btnRestoreSetting" class="btn" title="用上一份備份還原設定">還原上一份</button>
+      <button id="btnResetSetting" class="btn">重設</button>
+    </div>
+    </div>
+  </div>
+</div>
+
+<!-- 歷史面板 -->
+<div id="historyPanel" class="panel" style="display:none">
+  <div class="panel-card">
+    <div class="panel-head">
+      <span>歷史（<span id="histCount">0</span>）</span>
+      <button id="btnClearAllHistory" class="close" title="清空全部歷史">🗑</button>
+      <button id="btnCloseHistory" class="close">×</button>
+    </div>
+    <div id="historyList" class="panel-body"></div>
+  </div>
+</div>
+
+<!-- OCR 圖片對話框 -->
+<input type="file" id="ocrFile" accept="image/*" style="display:none">
+
+<script src="app.js"></script>
+</body>
+</html>

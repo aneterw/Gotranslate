@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; padding: 0; background: transparent; }
+  .frame { width: 512px; height: 512px; background: transparent; }
+  svg { display: block; width: 512px; height: 512px; }
+</style>
+</head>
+<body>
+<div class="frame">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="512" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0d1f14"/>
+      <stop offset="100%" stop-color="#071410"/>
+    </linearGradient>
+    <radialGradient id="globe" cx="50%" cy="42%" r="65%">
+      <stop offset="0%" stop-color="#3fae63"/>
+      <stop offset="55%" stop-color="#2f9e54"/>
+      <stop offset="100%" stop-color="#1f7a3e"/>
+    </radialGradient>
+    <filter id="glow" x="-60%" y="-60%" width="220%" height="220%">
+      <feGaussianBlur stdDeviation="3.5" result="b"/>
+      <feMerge>
+        <feMergeNode in="b"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <pattern id="dots" width="6" height="6" patternUnits="userSpaceOnUse">
+      <circle cx="3" cy="3" r="1" fill="#16382a"/>
+    </pattern>
+  </defs>
+
+  <rect x="8" y="8" width="240" height="240" rx="54" fill="url(#bg)"/>
+  <rect x="8" y="8" width="240" height="240" rx="54" fill="url(#dots)" opacity="0.5"/>
+
+  <text x="40" y="52" font-family="Consolas,'Courier New',monospace" font-size="22" font-weight="700" fill="#3fae63" opacity="0.9">C:\&gt;</text>
+  <text x="168" y="218" font-family="Consolas,'Courier New',monospace" font-size="22" font-weight="700" fill="#3fae63" opacity="0.9">C:\&gt;</text>
+
+  <g filter="url(#glow)">
+    <circle cx="128" cy="128" r="60" fill="url(#globe)"/>
+    <g stroke="#bff5cf" stroke-width="1.4" fill="none" opacity="0.85">
+      <circle cx="128" cy="128" r="60"/>
+      <ellipse cx="128" cy="128" rx="40" ry="60"/>
+      <ellipse cx="128" cy="128" rx="20" ry="60"/>
+      <line x1="68" y1="128" x2="188" y2="128"/>
+      <path d="M72 98 H184 M72 158 H184"/>
+    </g>
+    <g fill="#d8ffdf" opacity="0.55">
+      <circle cx="106" cy="100" r="4"/><circle cx="120" cy="94" r="4"/><circle cx="134" cy="98" r="4"/>
+      <circle cx="110" cy="114" r="5"/><circle cx="126" cy="110" r="4"/><circle cx="142" cy="114" r="4"/>
+      <circle cx="100" cy="126" r="4"/><circle cx="116" cy="124" r="5"/><circle cx="132" cy="126" r="4"/>
+      <circle cx="148" cy="122" r="4"/><circle cx="112" cy="142" r="4"/><circle cx="128" cy="140" r="5"/>
+      <circle cx="144" cy="144" r="4"/><circle cx="158" cy="130" r="3"/><circle cx="158" cy="148" r="3"/>
+      <circle cx="98" cy="142" r="3"/>
+    </g>
+    <ellipse cx="128" cy="128" rx="82" ry="28" fill="none" stroke="#bff5cf"
+             stroke-width="1.6" stroke-dasharray="4 4" opacity="0.8"
+             transform="rotate(-18 128 128)"/>
+  </g>
+
+  <g font-family="'Microsoft JhengHei','Segoe UI',sans-serif" font-weight="700" fill="#57e389" filter="url(#glow)">
+    <text x="192" y="84" font-size="24">文</text>
+    <text x="178" y="150" font-size="24">あ</text>
+    <text x="180" y="194" font-size="24">한</text>
+    <text x="118" y="208" font-size="22">é</text>
+    <text x="54" y="180" font-size="22">6</text>
+    <text x="48" y="94" font-size="24">A</text>
+  </g>
+
+  <g fill="#57e389" filter="url(#glow)">
+    <path d="M90 122 l-12 10 l12 10 v-6 h6 v-8 h-6 z"/>
+    <path d="M166 122 l12 10 l-12 10 v-6 h-6 v-8 h6 z"/>
+  </g>
+</svg>
+</div>
+</body>
+</html>

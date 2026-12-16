@@ -1,0 +1,17 @@
+# Go 建置產物
+*.exe
+*.exe~
+gt_err.log
+gt_out.log
+
+# 暫存 / 備份
+*.log
+*.bak
+frontend/app.js.bak
+
+# 作業系統
+Thumbs.db
+.DS_Store
+
+# 說明：patch/go-webview2 為 go.mod 的本地 replace 補丁，
+# 必須隨倉庫一起提交，否則他人 `go build` 會缺少補丁無法建置。

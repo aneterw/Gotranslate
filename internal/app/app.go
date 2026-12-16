@@ -1,0 +1,769 @@
+// Package app 是 Wails 後端 service：把 translate / llm / tts / history
+// 包成前端可直接呼叫的方法。
+package app
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"log"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"gotranslate/internal/config"
+	"gotranslate/internal/history"
+	"gotranslate/internal/llm"
+	"gotranslate/internal/translate"
+	"gotranslate/internal/tts"
+
+	"github.com/wailsapp/wails/v2/pkg/runtime"
+)
+
+// App 是註冊到 Wails 的後端 service。
+type App struct {
+	ctx context.Context
+	// 內建截圖：BeginScreenShot 前記住的視窗狀態，EndScreenShot 時還原
+	savedX, savedY, savedW, savedH int
+	lastShot string // 最近一次截圖（base64 PNG），供前端選區後裁剪
+}
+
+// NewApp 建立 App。
+func NewApp() *App {
+	return &App{}
+}
+
+// Startup 在 Wails 啟動時呼叫。
+func (a *App) Startup(ctx context.Context) {
+	a.ctx = ctx
+	// 依設定的 history_limit 同步執行期歷史上限（預設 200），
+	// 讓「歷史」頁真正保留設定筆數，而非被後端硬編 200 淘汰。
+	if cfg, err := config.Load(); err == nil {
+		n := cfg.HistoryLimit
+		if n <= 0 {
+			n = 200
+		}
+		history.SetLimit(n)
+	}
+}
+
+// Shutdown 在 Wails 關閉時呼叫。
+func (a *App) Shutdown(ctx context.Context) {}
+
+// =====================================================================
+// 視窗控制
+// =====================================================================
+
+// SetAlwaysOnTop 切換置頂。Wails 主視窗句柄在執行期取得；
+// 這裡用 runtime.WindowSetAlwaysOnTop（Wails 內建，跨平台可用）。
+func (a *App) SetAlwaysOnTop(on bool) {
+	runtime.WindowSetAlwaysOnTop(a.ctx, on)
+}
+
+// SetPosition 設定視窗位置。
+func (a *App) SetPosition(x, y int) {
+	runtime.WindowSetPosition(a.ctx, x, y)
+}
+
+// ScreenshotInfo 是 BeginScreenShot 回給前端的截圖資訊。
+type ScreenshotInfo struct {
+	Base64 string `json:"base64"`
+	Width  int    `json:"width"`
+	Height int    `json:"height"`
+}
+
+// BeginScreenShot 內建截圖：隱藏視窗 → GDI 抓整屏 → 視窗放大到工作區顯示截圖
+// （前端在視窗上畫拖框選區）。截圖不包含本 APP 自身。
+func (a *App) BeginScreenShot() (ScreenshotInfo, error) {
+	a.savedX, a.savedY = runtime.WindowGetPosition(a.ctx)
+	a.savedW, a.savedH = runtime.WindowGetSize(a.ctx)
+	runtime.WindowHide(a.ctx)
+	time.Sleep(250 * time.Millisecond) // 等隱藏完成，視窗才不在截圖裡
+	b64, w, h, err := captureScreenPNG()
+	if err != nil {
+		runtime.WindowShow(a.ctx)
+		return ScreenshotInfo{}, fmt.Errorf("截圖失敗: %v", err)
+	}
+	a.lastShot = b64
+	// kbinani/screenshot 的物理像素邊界（含多螢幕/DPI 處理），視窗放大過去
+	dx, dy, ww, wh := DisplayBounds()
+	runtime.WindowSetPosition(a.ctx, dx, dy)
+	for i := 0; i < 5; i++ {
+		runtime.WindowSetSize(a.ctx, ww, wh)
+		time.Sleep(120 * time.Millisecond)
+		aw, ah := runtime.WindowGetSize(a.ctx)
+		if aw >= ww/2 && ah >= wh/2 {
+			break
+		}
+	}
+	aw, ah := runtime.WindowGetSize(a.ctx)
+	log.Printf("[screenshot] window %dx%d -> %dx%d (display %dx%d at %d,%d)", a.savedW, a.savedH, aw, ah, ww, wh, dx, dy)
+	runtime.WindowShow(a.ctx)
+	return ScreenshotInfo{Base64: b64, Width: w, Height: h}, nil
+}
+
+// EndScreenShot 還原視窗到截圖前的大小位置（前端選完區或按 Esc 後呼叫）。
+func (a *App) EndScreenShot() {
+	if a.lastShot == "" {
+		return
+	}
+	runtime.WindowSetPosition(a.ctx, a.savedX, a.savedY)
+	runtime.WindowSetSize(a.ctx, a.savedW, a.savedH)
+	a.lastShot = ""
+}
+
+// FitWindowHeight 依前端量到的內容高度調整視窗高度。
+// contentHeight 是 WebView 客戶區所需高度；innerHeight 是目前客戶區高度。
+// 兩者與目前視窗外框高度相比可反推出標題列／邊框厚度，精確補償。
+func (a *App) FitWindowHeight(contentHeight, innerHeight int) {
+	_, outerHeight := runtime.WindowGetSize(a.ctx)
+	chrome := outerHeight - innerHeight
+	if chrome <= 0 || chrome > 200 {
+		chrome = 40 // 備援：一般 Windows 標題列約 31~40px
+	}
+	// +12px 安全餘量：WindowGetSize 與 WebView 客戶區的邊框計算可能有幾像素誤差
+	h := contentHeight + chrome + 12
+	if h < 260 {
+		h = 260
+	}
+	runtime.WindowSetSize(a.ctx, 400, h)
+}
+
+// =====================================================================
+// 剪貼板監聽（timer 輪詢）
+// =====================================================================
+
+var clipboardTimer *time.Ticker
+var lastClipboard string
+
+// StartClipboardWatch 啟動剪貼板監聽：每 2 秒讀剪貼板，變化時把文字送進前端
+// （Wails event "gt:clipboard"，前端監聽後填入來源框並自動翻譯）。
+func (a *App) StartClipboardWatch(enabled bool) {
+	if enabled {
+		if clipboardTimer == nil {
+			clipboardTimer = time.NewTicker(2 * time.Second)
+			go func() {
+				for range clipboardTimer.C {
+					text, err := a.GetClipboardText()
+					if err != nil {
+						continue
+					}
+					if text != "" && text != lastClipboard {
+						lastClipboard = text
+						runtime.EventsEmit(a.ctx, "gt:clipboard", text)
+					}
+				}
+			}()
+		}
+	} else {
+		if clipboardTimer != nil {
+			clipboardTimer.Stop()
+			clipboardTimer = nil
+		}
+	}
+}
+
+// =====================================================================
+// 翻譯
+// =====================================================================
+
+// ServiceInfo 描述一個翻譯服務的狀態（UI 顯示用）。
+type ServiceInfo struct {
+	Name    string `json:"name"`
+	Icon    string `json:"icon"`
+	Enabled bool   `json:"enabled"`
+	IsBuilt bool   `json:"is_built"` // 內建（免 key）
+	Models  []string `json:"models,omitempty"`
+}
+
+// Service 是一次翻譯結果。
+type Service struct {
+	Name        string `json:"name"`
+	Text        string `json:"text"`
+	ElapsedMs   int64  `json:"elapsed_ms"`
+	OK          bool   `json:"ok"`
+	Error       string `json:"error,omitempty"`
+	DetectedLang string `json:"detected_lang,omitempty"`
+}
+
+// Translate 用指定服務翻譯。service 為 "auto" 時走 Google + 彩雲並行。
+// 若 service 為 ""，則回傳目前「勾選顯示」的全部服務結果（多引擎並排）。
+func (a *App) Translate(text, sourceLang, targetLang, service string) ([]Service, error) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return nil, fmt.Errorf("沒有可翻譯的文字")
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		return nil, err
+	}
+
+	if sourceLang == "" || sourceLang == "auto" {
+		sourceLang = translate.Detect(text)
+	}
+
+	var services []Service
+
+	switch service {
+	case "auto", "":
+		// 自動：依「設定頁勾選顯示」的服務並行翻譯，全部顯示並排。
+		// 勾選 google/caiyun 才跑（免 key）；微軟/DeepL/Ollama/AI 有 key/設定才跑。
+		for _, name := range a.EnabledServices() {
+			switch name {
+			case "google":
+				services = append(services, a.translateGoogle(text, sourceLang, targetLang))
+			case "caiyun":
+				services = append(services, a.translateCaiyun(text, sourceLang, targetLang))
+			case "kingsoft":
+				services = append(services, a.translateKingsoft(text, sourceLang, targetLang))
+			case "microsoft":
+				svc := cfg.Services["microsoft"]
+				services = append(services, a.translateMicrosoft(text, sourceLang, targetLang, translate.MicrosoftConfig{
+					Key: svc.Key, Endpoint: svc.Endpoint, Region: svc.Region,
+				}))
+			case "deepl":
+				svc := cfg.Services["deepl"]
+				services = append(services, a.translateDeepL(text, sourceLang, targetLang, translate.DeepLConfig{
+					Key: svc.Key, Endpoint: svc.Endpoint,
+				}))
+			case "ollama":
+				services = append(services, a.translateOllama(text, sourceLang, targetLang, cfg.Ollama))
+			case "ai":
+				services = append(services, a.translateAI(text, sourceLang, targetLang, cfg.LLM))
+			}
+		}
+		// 一個都沒勾選時，保底跑 Google + 彩雲（免 key 可用）
+		if len(services) == 0 {
+			services = append(services, a.translateGoogle(text, sourceLang, targetLang))
+			services = append(services, a.translateCaiyun(text, sourceLang, targetLang))
+		}
+	case "google":
+		services = append(services, a.translateGoogle(text, sourceLang, targetLang))
+	case "caiyun":
+		services = append(services, a.translateCaiyun(text, sourceLang, targetLang))
+	case "microsoft":
+		svc := cfg.Services["microsoft"]
+		services = append(services, a.translateMicrosoft(text, sourceLang, targetLang, translate.MicrosoftConfig{
+			Key: svc.Key, Endpoint: svc.Endpoint, Region: svc.Region,
+		}))
+	case "deepl":
+		svc := cfg.Services["deepl"]
+		services = append(services, a.translateDeepL(text, sourceLang, targetLang, translate.DeepLConfig{
+			Key: svc.Key, Endpoint: svc.Endpoint,
+		}))
+	case "kingsoft":
+		services = append(services, a.translateKingsoft(text, sourceLang, targetLang))
+	case "ollama":
+		services = append(services, a.translateOllama(text, sourceLang, targetLang, cfg.Ollama))
+	case "ai":
+		services = append(services, a.translateAI(text, sourceLang, targetLang, cfg.LLM))
+	default:
+		return nil, fmt.Errorf("未知服務: %s", service)
+	}
+
+	// 繁中目標：簡繁轉換
+	if translate.IsTraditional(targetLang) {
+		for i := range services {
+			if services[i].OK {
+				services[i].Text = translate.SimplifiedToTraditional(services[i].Text)
+			}
+		}
+	}
+
+	// 歷史（只記錄 auto / 單一服務的成功結果）
+	if service == "auto" {
+		for _, s := range services {
+			if s.OK {
+				history.Add(text, s.Text, sourceLang, targetLang, s.Name)
+				break
+			}
+		}
+	} else {
+		for _, s := range services {
+			if s.OK {
+				history.Add(text, s.Text, sourceLang, targetLang, s.Name)
+				break
+			}
+		}
+	}
+	return services, nil
+}
+
+func (a *App) translateGoogle(text, from, to string) Service {
+	start := time.Now()
+	// 用 context timeout 包一層
+	ctx, cancel := context.WithTimeout(a.ctx, 30*time.Second)
+	defer cancel()
+	out, detectedLang, err := translate.GoogleTranslate(ctx, from, to, text)
+	svc := Service{Name: "Google", ElapsedMs: time.Since(start).Milliseconds(), DetectedLang: detectedLang}
+	if err != nil {
+		svc.Error = err.Error()
+		return svc
+	}
+	svc.Text = out
+	svc.OK = true
+	return svc
+}
+
+func (a *App) translateCaiyun(text, from, to string) Service {
+	start := time.Now()
+	ctx, cancel := context.WithTimeout(a.ctx, 30*time.Second)
+	defer cancel()
+	out, err := translate.CaiyunTranslate(ctx, from, to, text)
+	svc := Service{Name: "彩雲", ElapsedMs: time.Since(start).Milliseconds()}
+	if err != nil {
+		svc.Error = err.Error()
+		return svc
+	}
+	svc.Text = out
+	svc.OK = true
+	return svc
+}
+
+func (a *App) translateMicrosoft(text, from, to string, cfg translate.MicrosoftConfig) Service {
+	start := time.Now()
+	ctx, cancel := context.WithTimeout(a.ctx, 30*time.Second)
+	defer cancel()
+	out, err := translate.MicrosoftTranslate(ctx, from, to, text, cfg)
+	svc := Service{Name: "微軟", ElapsedMs: time.Since(start).Milliseconds()}
+	if err != nil {
+		svc.Error = err.Error()
+		return svc
+	}
+	svc.Text = out
+	svc.OK = true
+	return svc
+}
+
+func (a *App) translateDeepL(text, from, to string, cfg translate.DeepLConfig) Service {
+	start := time.Now()
+	ctx, cancel := context.WithTimeout(a.ctx, 30*time.Second)
+	defer cancel()
+	out, err := translate.DeepLTranslate(ctx, from, to, text, cfg)
+	svc := Service{Name: "DeepL", ElapsedMs: time.Since(start).Milliseconds()}
+	if err != nil {
+		svc.Error = err.Error()
+		return svc
+	}
+	svc.Text = out
+	svc.OK = true
+	return svc
+}
+
+// 金山詞霸（Kingsoft/iciba）免費端點翻譯。
+func (a *App) translateKingsoft(text, from, to string) Service {
+	start := time.Now()
+	ctx, cancel := context.WithTimeout(a.ctx, 30*time.Second)
+	defer cancel()
+	out, err := translate.KingsoftTranslate(ctx, from, to, text)
+	svc := Service{Name: "金山", ElapsedMs: time.Since(start).Milliseconds()}
+	if err != nil {
+		svc.Error = err.Error()
+		return svc
+	}
+	svc.Text = out
+	svc.OK = true
+	return svc
+}
+
+func (a *App) translateOllama(text, from, to string, cfg config.OllamaConfig) Service {
+	start := time.Now()
+	ctx, cancel := context.WithTimeout(a.ctx, 300*time.Second)
+	defer cancel()
+	out, err := llm.OllamaTranslate(ctx, cfg.BaseURL, cfg.Model, from, to, text)
+	svc := Service{Name: "Ollama", ElapsedMs: time.Since(start).Milliseconds()}
+	if err != nil {
+		svc.Error = err.Error()
+		return svc
+	}
+	svc.Text = out
+	svc.OK = true
+	return svc
+}
+
+func (a *App) translateAI(text, from, to string, cfg config.LLMConfig) Service {
+	start := time.Now()
+	ctx, cancel := context.WithTimeout(a.ctx, 120*time.Second)
+	defer cancel()
+	temp := cfg.LLMTemperatureValue()
+	out, err := llm.Translate(ctx, llm.Config{
+		BaseURL: cfg.BaseURL, APIKey: cfg.APIKey, Model: cfg.Model, Temperature: temp,
+	}, from, to, text)
+	svc := Service{Name: "AI", ElapsedMs: time.Since(start).Milliseconds()}
+	if err != nil {
+		svc.Error = err.Error()
+		return svc
+	}
+	svc.Text = out
+	svc.OK = true
+	return svc
+}
+
+// ServiceList 回傳「設定頁可勾選顯示」的完整服務清單（含是否內建）。
+// 前端把勾選結果存到 Services[name].Enabled，Translate() 只顯示勾選的。
+func (a *App) ServiceList() []ServiceInfo {
+	cfg, _ := config.Load()
+	all := []string{"google", "caiyun", "kingsoft", "microsoft", "deepl", "ollama", "ai"}
+	out := make([]ServiceInfo, 0, len(all))
+	for _, n := range all {
+		info := ServiceInfo{Name: n, Icon: n, IsBuilt: n == "google" || n == "caiyun" || n == "kingsoft"}
+		info.Enabled = cfg.Services[n].Enabled // 「顯示在介面」的勾選狀態
+		out = append(out, info)
+	}
+	return out
+}
+
+// EnabledServices 回傳目前勾選「顯示在介面」的服務清單。
+func (a *App) EnabledServices() []string {
+	cfg, _ := config.Load()
+	out := make([]string, 0, len(cfg.Services))
+	for n, s := range cfg.Services {
+		if s.Enabled {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// =====================================================================
+// 設定
+// =====================================================================
+
+// GetConfig 回傳目前設定。
+func (a *App) GetConfig() (*config.Config, error) {
+	return config.Load()
+}
+
+// SaveConfig 儲存設定。接收前端傳來的 JSON 字串並自行解析，
+// 避免 Wails binding 對 struct 參數的序列化差異造成欄位遺失。
+func (a *App) SaveConfig(jsonStr string) error {
+	if strings.TrimSpace(jsonStr) == "" {
+		return fmt.Errorf("設定為空")
+	}
+	var cfg config.Config
+	if err := json.Unmarshal([]byte(jsonStr), &cfg); err != nil {
+		return fmt.Errorf("設定解析失敗: %v", err)
+	}
+	log.Printf("[config] SaveConfig: font=%q, auto_top=%v, clip_watch_n/a, services=%v (all keys: %v), tts=%+v, ollama=%+v, llm.model=%q, history=%d",
+		cfg.FontFamily, cfg.AlwaysOnTop, getServiceNames(cfg.Services), allServiceKeys(cfg.Services), cfg.TTS, cfg.Ollama, cfg.LLM.Model, cfg.HistoryLimit)
+	// 與磁碟上的既有設定合併：前端送來的 Services 若缺了某個 key（舊版本
+	// 前端或呼叫端未同步），保留磁碟上該 key 的既有值；若該 key 在磁碟上
+	// 也不存在，採前端送來的值（新增服務）。其餘標量欄位以前端送來為準。
+	if old, err := config.Load(); err == nil {
+		for k, v := range old.Services {
+			if _, ok := cfg.Services[k]; !ok {
+				if cfg.Services == nil {
+					cfg.Services = map[string]config.ServiceConfig{}
+				}
+				cfg.Services[k] = v
+			}
+		}
+	}
+	if err := cfg.Save(); err != nil {
+		return fmt.Errorf("寫 %s 失敗: %v", config.ConfigPath(), err)
+	}
+	return nil
+}
+
+func getServiceNames(m map[string]config.ServiceConfig) []string {
+	if m == nil {
+		return nil
+	}
+	var names []string
+	for k, v := range m {
+		if v.Enabled {
+			names = append(names, k)
+		}
+	}
+	return names
+}
+
+func allServiceKeys(m map[string]config.ServiceConfig) []string {
+	if m == nil {
+		return nil
+	}
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	return out
+}
+
+// isEmptyConfig 判斷是否為「表單未填入」的空設定。
+func isEmptyConfig(c *config.Config) bool {
+	for _, s := range c.Services {
+		if s.Enabled || s.Key != "" || s.Endpoint != "" || s.Region != "" {
+			return false
+		}
+	}
+	// 忽略 BaseURL / TTS / HistoryLimit 等系統預設值，只判斷使用者實際設定
+	if c.Ollama.Model != "" {
+		return false
+	}
+	if c.LLM.BaseURL != "" || c.LLM.APIKey != "" || c.LLM.Model != "" {
+		return false
+	}
+	return true
+}
+
+// ResetConfig 重設為預設。
+func (a *App) ResetConfig() error {
+	return config.Default().Save()
+}
+
+// RestoreConfig 從上一份備份（.bak）還原設定。
+func (a *App) RestoreConfig() error {
+	return config.RestoreFromBackup()
+}
+
+// TestMicrosoft 測試微軟端點。
+func (a *App) TestMicrosoft(key, endpoint, region string) error {
+	cfg := translate.MicrosoftConfig{Key: key, Endpoint: endpoint, Region: region}
+	ctx, cancel := context.WithTimeout(a.ctx, 15*time.Second)
+	defer cancel()
+	_, err := translate.MicrosoftTranslate(ctx, "zh-Hans", "en", "測試", cfg)
+	return err
+}
+
+// TestDeepL 測試 DeepL 端點。
+func (a *App) TestDeepL(key, endpoint string) error {
+	cfg := translate.DeepLConfig{Key: key, Endpoint: endpoint}
+	ctx, cancel := context.WithTimeout(a.ctx, 15*time.Second)
+	defer cancel()
+	_, err := translate.DeepLTranslate(ctx, "ZH", "EN", "測試", cfg)
+	return err
+}
+
+// ListAIModels 列出 OpenAI 相容端點的模型清單（供設定頁搜尋並選擇）。
+// 直接接收表單上的 Base URL / Key，未儲存也能先搜尋。
+func (a *App) ListAIModels(baseURL, apiKey string) ([]string, error) {
+	ctx, cancel := context.WithTimeout(a.ctx, 20*time.Second)
+	defer cancel()
+	return llm.ListModels(ctx, baseURL, apiKey)
+}
+
+// ListOllamaModelsFor 列出指定端點的在地模型（供設定頁搜尋，未儲存也能查）。
+func (a *App) ListOllamaModelsFor(baseURL string) ([]string, error) {
+	ctx, cancel := context.WithTimeout(a.ctx, 10*time.Second)
+	defer cancel()
+	if baseURL == "" {
+		baseURL = "http://localhost:11434"
+	}
+	return listOllamaModels(ctx, baseURL)
+}
+
+// ListModels 列 Ollama 模型。
+func (a *App) ListOllamaModels() ([]string, error) {
+	cfg, _ := config.Load()
+	ctx, cancel := context.WithTimeout(a.ctx, 10*time.Second)
+	defer cancel()
+	base := cfg.Ollama.BaseURL
+	if base == "" {
+		base = "http://localhost:11434"
+	}
+	return listOllamaModels(ctx, base)
+}
+
+// =====================================================================
+// 歷史
+// =====================================================================
+
+// GetHistory 回傳翻譯歷史。
+func (a *App) GetHistory() []history.Entry {
+	return history.Get()
+}
+
+// ClearHistory 清空歷史。
+func (a *App) ClearHistory() {
+	history.Clear()
+}
+
+// RemoveHistory 移除單筆。
+func (a *App) RemoveHistory(id int) {
+	history.Remove(id)
+}
+
+// =====================================================================
+// 朗讀（TTS）
+// =====================================================================
+
+// SapiSpeak 用 SAPI 系統音唸出文字。
+func (a *App) SapiSpeak(text, voice, speed string) error {
+	log.Printf("[tts] SapiSpeak called: text_len=%d, voice=%q, speed=%q", len(text), voice, speed)
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return fmt.Errorf("沒有可朗讀的文字")
+	}
+	err := tts.SapiSpeak(text, voice, speed)
+	if err != nil {
+		log.Printf("[tts] SapiSpeak error: %v", err)
+	}
+	return err
+}
+
+// SapiState 回傳 SAPI 狀態。
+func (a *App) SapiState() int {
+	v, _ := tts.SapiState()
+	return v
+}
+
+// SapiStop 停止 SAPI。
+func (a *App) SapiStop() error {
+	return tts.SapiStop()
+}
+
+// SapiVoices 列 SAPI 語音。
+func (a *App) SapiVoices() []tts.SapiVoiceInfo {
+	return tts.SapiVoices()
+}
+
+// SapiVoiceByLang 根據語言代碼（zh/en/ja）選出對應的 SAPI 語音。
+func (a *App) SapiVoiceByLang(lang string) (string, error) {
+	return tts.SapiVoiceByLang(lang)
+}
+
+// SapiHasYunyang 判斷是否有 Yunyang 語音。
+func (a *App) SapiHasYunyang() bool {
+	return tts.SapiHasYunyang()
+}
+
+// EdgeSynthesizeOne 用 Edge TTS 合成單段，回 SpeechSegment。
+func (a *App) EdgeSynthesizeOne(text, lang, voice, speed string) (tts.SpeechSegment, error) {
+	ctx, cancel := context.WithTimeout(a.ctx, 60*time.Second)
+	defer cancel()
+	return tts.SynthesizeOne(ctx, text, lang, voice, speed)
+}
+
+// SplitForSpeech 切分長文。
+func (a *App) SplitForSpeech(text string) []string {
+	return tts.SplitForSpeech(text)
+}
+
+// TTSVoiceOptions 列 Edge 語音。
+func (a *App) TTSVoiceOptions(lang string) []tts.VoiceOption {
+	return tts.VoiceOptions(lang)
+}
+
+// OpenExternal 用系統預設瀏覽器開網址（設定頁連結提示用）。
+func (a *App) OpenExternal(url string) error {
+	if url == "" {
+		return fmt.Errorf("空網址")
+	}
+	cmd := exec.Command("rundll32", "url.dll,FileProtocolHandler", url)
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	return cmd.Start()
+}
+
+// LogFrontend 把前端未處理錯誤寫進 go.log（GUI 版沒有 devtools，
+// 排障時「按鈕全沒反應」這類 JS 中斷就能從日誌看到）。
+func (a *App) LogFrontend(msg string) {
+	log.Printf("[frontend] %s", msg)
+}
+
+var externalMpvPath string // 首次找到 mpv 後快取
+var externalMu sync.Mutex
+var externalProc *exec.Cmd // 目前由本 APP 啟動的外部播放器（供停止用）
+
+// findMpv 找 mpv.exe：程式目錄 → C:\Program Files\mpv → C:\mpv → PATH。
+func findMpv() string {
+	if externalMpvPath != "" {
+		return externalMpvPath
+	}
+	if exe, err := os.Executable(); err == nil {
+		cand := filepath.Join(filepath.Dir(exe), "mpv.exe")
+		if _, err := os.Stat(cand); err == nil {
+			externalMpvPath = cand
+			return cand
+		}
+	}
+	for _, cand := range []string{
+		`C:\Program Files\mpv\mpv.exe`,
+		`C:\mpv\mpv.exe`,
+	} {
+		if _, err := os.Stat(cand); err == nil {
+			externalMpvPath = cand
+			return cand
+		}
+	}
+	if p, err := exec.LookPath("mpv"); err == nil {
+		externalMpvPath = p
+		return p
+	}
+	return ""
+}
+
+// EdgePlayExternal 把 base64 mp3 寫到 %TEMP%，交給外部播放器（mpv 或系統預設）。
+// player："mpv" 或 "system"；找不到 mpv 時自動退回系統預設。
+func (a *App) EdgePlayExternal(audioBase64, player string) error {
+	data, err := base64.StdEncoding.DecodeString(audioBase64)
+	if err != nil {
+		return fmt.Errorf("音訊解碼失敗: %v", err)
+	}
+	// 清舊暫存檔，避免無限累積
+	tmpDir := os.TempDir()
+	if olds, _ := filepath.Glob(filepath.Join(tmpDir, "gt_edge_*.mp3")); len(olds) > 0 {
+		for _, f := range olds {
+			_ = os.Remove(f)
+		}
+	}
+	name := filepath.Join(tmpDir, fmt.Sprintf("gt_edge_%d.mp3", time.Now().UnixMilli()))
+	if err := os.WriteFile(name, data, 0644); err != nil {
+		return fmt.Errorf("寫暫存檔失敗: %v", err)
+	}
+	if player == "mpv" {
+		mpv := findMpv()
+		if mpv == "" {
+			log.Printf("[player] 找不到 mpv.exe，改用系統預設播放器: %s", name)
+			player = "system"
+		} else {
+			cmd := exec.Command(mpv, name, "--no-video", "--really-quiet", "--idle=no")
+			cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+			if err := cmd.Start(); err != nil {
+				return fmt.Errorf("啟動 mpv 失敗: %v", err)
+			}
+			externalMu.Lock()
+			externalProc = cmd
+			externalMu.Unlock()
+			log.Printf("[player] mpv 播放: %s", name)
+			return nil
+		}
+	}
+	// system：start.exe 開系統預設播放器
+	cmd := exec.Command("cmd", "/c", "start", "", name)
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("啟動系統播放器失敗: %v", err)
+	}
+	log.Printf("[player] 系統預設播放: %s", name)
+	return nil
+}
+
+// StopExternalSpeak 關閉由本 APP 啟動的 mpv。
+func (a *App) StopExternalSpeak() error {
+	externalMu.Lock()
+	p := externalProc
+	externalMu.Unlock()
+	if p != nil {
+		return p.Process.Kill()
+	}
+	return nil
+}
+
+// ClearTTSCache 清 Edge TTS 快取。
+func (a *App) ClearTTSCache() error {
+	return tts.ClearCache()
+}
+
+// ListFonts 列出系統安裝的字型（DirectWrite，Word/Excel 風格的在地化名稱）。
+func (a *App) ListFonts() ([]string, error) {
+	fonts := ListFontsDirectWrite()
+	if fonts == nil {
+		return []string{}, nil
+	}
+	return fonts, nil
+}
