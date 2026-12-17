@@ -527,10 +527,15 @@ function bindEvents() {
 
   // 截圖 → APP 內建全屏選區 → 拖框取一段文字 → OCR 進輸入框
   $("#btnScreenshot").addEventListener("click", async () => {
+    // 立刻設 shotActive：BeginScreenShot 要 >250ms 放大視窗，這段空檔裡
+    // 看門狗若鑽進來會把全屏視窗縮回內容高度（選區變小方塊）。
+    // Go 端 FitWindowHeight 也有 lastShot guard，雙保險。
+    shotActive = true;
     try {
       const shot = await A("BeginScreenShot");
       openShotSelect(shot);
     } catch (e) {
+      shotActive = false;
       toast("截圖失敗: " + ((e && e.message) || String(e)));
     }
   });
@@ -1579,7 +1584,17 @@ function openShotSelect(shot) {
   ov.appendChild(tip);
   document.body.appendChild(ov);
   fitLayout();
-  img.onload = fitLayout; // base64 圖載入後再量（避免 clientWidth=0 錯算）
+  // 視窗在 Go 端放大後保持隱藏；選區 UI（黑底＋提示）掛好、base64 圖載入後
+  // 再等 150ms 讓遮罩層真正畫上屏，才 RevealScreenShot 顯示 → 全屏選區畫面
+  // 一次到位，不再閃一幀舊 UI（complete=true 不等於已 paint）。
+  let revealed = false;
+  const reveal = () => {
+    if (revealed) return;
+    revealed = true;
+    A("RevealScreenShot").catch(() => {});
+  };
+  const ready = () => { fitLayout(); setTimeout(reveal, 150); };
+  if (img.complete) { ready(); } else { img.onload = ready; }
   // 視窗放大是異步的：初排時客戶區可能還是 400px 小視窗 → 圖片被縮到左上一小條。
   // 持續重排到放大完成（resize 事件 + 間隔輪詢），圖片才長滿整個大視窗。
   window.addEventListener("resize", fitLayout);

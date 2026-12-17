@@ -82,13 +82,18 @@ type ScreenshotInfo struct {
 
 // BeginScreenShot 內建截圖：隱藏視窗 → GDI 抓整屏 → 視窗放大到工作區顯示截圖
 // （前端在視窗上畫拖框選區）。截圖不包含本 APP 自身。
+// 一進門就設 lastShot="pending"：看門狗可能已帶著 in-flight 的 fit 進入 Go
+//（此刻 lastShot 還空），放大視窗後它才落地 WindowSetSize(400,h) → 全屏選區
+// 被縮回小方塊。提前設標記，截圖全程（含 in-flight）任何 fit 都被跳過。
 func (a *App) BeginScreenShot() (ScreenshotInfo, error) {
+	a.lastShot = "pending"
 	a.savedX, a.savedY = runtime.WindowGetPosition(a.ctx)
 	a.savedW, a.savedH = runtime.WindowGetSize(a.ctx)
 	runtime.WindowHide(a.ctx)
 	time.Sleep(250 * time.Millisecond) // 等隱藏完成，視窗才不在截圖裡
 	b64, w, h, err := captureScreenPNG()
 	if err != nil {
+		a.lastShot = ""
 		runtime.WindowShow(a.ctx)
 		return ScreenshotInfo{}, fmt.Errorf("截圖失敗: %v", err)
 	}
@@ -106,8 +111,18 @@ func (a *App) BeginScreenShot() (ScreenshotInfo, error) {
 	}
 	aw, ah := runtime.WindowGetSize(a.ctx)
 	log.Printf("[screenshot] window %dx%d -> %dx%d (display %dx%d at %d,%d)", a.savedW, a.savedH, aw, ah, ww, wh, dx, dy)
-	runtime.WindowShow(a.ctx)
+	// 放大後保持隱藏：前端把選區 UI（黑底＋提示＋截圖）掛好後呼叫 RevealScreenShot
+	// 才顯示視窗 — 避免「全屏空白閃一下、才出現截圖」的中段閃爍。
 	return ScreenshotInfo{Base64: b64, Width: w, Height: h}, nil
+}
+
+// RevealScreenShot 前端選區 UI 就緒後顯示視窗（截圖全屏畫面一次到位、無閃爍）。
+// 非截圖中（lastShot 空）無效。
+func (a *App) RevealScreenShot() {
+	if a.lastShot == "" {
+		return
+	}
+	runtime.WindowShow(a.ctx)
 }
 
 // EndScreenShot 還原視窗到截圖前的大小位置（前端選完區或按 Esc 後呼叫）。
@@ -117,6 +132,7 @@ func (a *App) EndScreenShot() {
 	}
 	runtime.WindowSetPosition(a.ctx, a.savedX, a.savedY)
 	runtime.WindowSetSize(a.ctx, a.savedW, a.savedH)
+	runtime.WindowShow(a.ctx) // 保險：若尚未 Reveal 也確保還原後可見
 	a.lastShot = ""
 }
 
@@ -127,6 +143,11 @@ func (a *App) EndScreenShot() {
 // 視窗高度會卡住 availHeight：內容（含上方固定列）超過時視窗不再長高，
 // 回傳 clamped=true 給前端，讓它把「服務列」改內部滾動（工具列/輸入/語言列固定）。
 func (a *App) FitWindowHeight(contentHeight, innerHeight, availHeight int) bool {
+	// 截圖進行中（lastShot 非空）絕不調整視窗：視窗此時放大到全螢幕顯示截圖選區，
+	// 看門狗若鑽進來把視窗縮回內容高度，選區就縮成一小塊（要手點「放大到全螢幕」）。
+	if a.lastShot != "" {
+		return false
+	}
 	_, outerHeight := runtime.WindowGetSize(a.ctx)
 	chrome := outerHeight - innerHeight
 	if chrome <= 0 || chrome > 200 {
