@@ -101,6 +101,7 @@ GoTranslate 基於以下免費開源專案與技術，特此感謝：
 - [ApesPlan/OpenCC-go](https://github.com/ApesPlan/OpenCC-go) — 簡繁轉換
 - Python [edge-tts](https://github.com/rany2/edge-tts) — Sec-MS-GEC v2 令牌演算法之參考來源（1:1 移植並經 golden 測試驗證）
 - Microsoft 開源專案：[Windows.Media.Ocr]、SAPI 語音合成、NaturalVoiceSAPIAdapter（gexgd0419）
+- [STranslate](https://github.com/STranslate/STranslate) — 內建翻譯端點逆向參考（金山詞霸／Yandex／微軟內建之簽名演算法與 client 常數）
 - [mpv](https://mpv.io) — Edge TTS 外部播放選項
 
 ### 授權

@@ -232,6 +232,10 @@ func (a *App) Translate(text, sourceLang, targetLang, service string, recordHist
 				services = append(services, a.translateCaiyun(text, sourceLang, targetLang))
 			case "kingsoft":
 				services = append(services, a.translateKingsoft(text, sourceLang, targetLang))
+			case "msedge":
+				services = append(services, a.translateMsEdge(text, sourceLang, targetLang))
+			case "yandex":
+				services = append(services, a.translateYandex(text, sourceLang, targetLang))
 			case "microsoft":
 				svc := cfg.Services["microsoft"]
 				services = append(services, a.translateMicrosoft(text, sourceLang, targetLang, translate.MicrosoftConfig{
@@ -265,6 +269,10 @@ func (a *App) Translate(text, sourceLang, targetLang, service string, recordHist
 		}))
 	case "kingsoft":
 		services = append(services, a.translateKingsoft(text, sourceLang, targetLang))
+	case "msedge":
+		services = append(services, a.translateMsEdge(text, sourceLang, targetLang))
+	case "yandex":
+		services = append(services, a.translateYandex(text, sourceLang, targetLang))
 	case "ollama":
 		services = append(services, a.translateOllama(text, sourceLang, targetLang, cfg.Ollama))
 	case "ai":
@@ -363,12 +371,50 @@ func (a *App) translateDeepL(text, from, to string, cfg translate.DeepLConfig) S
 }
 
 // 金山詞霸（Kingsoft/iciba）免費端點翻譯。
+// KingsoftWordCard 金山詞霸單詞卡片：輸入為單個英文單詞時回傳音標／詞性釋義／
+// 變位的結構化資料；查無詞條時 Found=false（前端回退一般翻譯）。
+func (a *App) KingsoftWordCard(word string) (translate.WordCard, error) {
+	ctx, cancel := context.WithTimeout(a.ctx, 20*time.Second)
+	defer cancel()
+	return translate.KingsoftWordCard(ctx, word)
+}
+
 func (a *App) translateKingsoft(text, from, to string) Service {
 	start := time.Now()
 	ctx, cancel := context.WithTimeout(a.ctx, 30*time.Second)
 	defer cancel()
 	out, err := translate.KingsoftTranslate(ctx, from, to, text)
 	svc := Service{Name: "金山", ElapsedMs: time.Since(start).Milliseconds()}
+	if err != nil {
+		svc.Error = err.Error()
+		return svc
+	}
+	svc.Text = out
+	svc.OK = true
+	return svc
+}
+
+func (a *App) translateMsEdge(text, from, to string) Service {
+	start := time.Now()
+	ctx, cancel := context.WithTimeout(a.ctx, 30*time.Second)
+	defer cancel()
+	out, err := translate.MicrosoftEdgeTranslate(ctx, from, to, text)
+	svc := Service{Name: "微軟內建", ElapsedMs: time.Since(start).Milliseconds()}
+	if err != nil {
+		svc.Error = err.Error()
+		return svc
+	}
+	svc.Text = out
+	svc.OK = true
+	return svc
+}
+
+func (a *App) translateYandex(text, from, to string) Service {
+	start := time.Now()
+	ctx, cancel := context.WithTimeout(a.ctx, 30*time.Second)
+	defer cancel()
+	out, err := translate.YandexTranslate(ctx, from, to, text)
+	svc := Service{Name: "Yandex", ElapsedMs: time.Since(start).Milliseconds()}
 	if err != nil {
 		svc.Error = err.Error()
 		return svc
@@ -415,10 +461,10 @@ func (a *App) translateAI(text, from, to string, cfg config.LLMConfig) Service {
 // 前端把勾選結果存到 Services[name].Enabled，Translate() 只顯示勾選的。
 func (a *App) ServiceList() []ServiceInfo {
 	cfg, _ := config.Load()
-	all := []string{"google", "caiyun", "kingsoft", "microsoft", "deepl", "ollama", "ai"}
+	all := []string{"google", "caiyun", "kingsoft", "msedge", "yandex", "microsoft", "deepl", "ollama", "ai"}
 	out := make([]ServiceInfo, 0, len(all))
 	for _, n := range all {
-		info := ServiceInfo{Name: n, Icon: n, IsBuilt: n == "google" || n == "caiyun" || n == "kingsoft"}
+		info := ServiceInfo{Name: n, Icon: n, IsBuilt: n == "google" || n == "caiyun" || n == "kingsoft" || n == "msedge" || n == "yandex"}
 		info.Enabled = cfg.Services[n].Enabled // 「顯示在介面」的勾選狀態
 		out = append(out, info)
 	}

@@ -1,7 +1,7 @@
-; GoTranslate v0.7.1 — Inno Setup installation script
+; GoTranslate v0.7.2 — Inno Setup installation script
 ; Build: & "C:\Users\Aneter-MiniPC\AppData\Local\Programs\Inno Setup 6\ISCC.exe" installer\GoTranslate.iss
 #define MyAppName "GoTranslate"
-#define MyAppVersion "0.7.1"
+#define MyAppVersion "0.7.2"
 #define MyAppExe "gotranslate.exe"
 #define MyAppPublisher "aneterw"
 #define MyAppURL "https://github.com/aneterw/Gotranslate"

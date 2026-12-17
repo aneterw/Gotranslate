@@ -504,14 +504,6 @@ func DeepLTranslate(ctx context.Context, from, to, text string, cfg DeepLConfig)
 
 // --- 金山詞霸（免費端點）---------------------------------------------
 
-// KingsoftTranslate 把單行文字送金山詞霸（iciba）翻譯。
-// 端點：https://iciba.com/ifanyi/，免 key 但需 sign 簽名（動態逆向）。
-// 目前 sign 演算法尚未逆向，此端點暫標「未啟用」，回明確錯誤；
-// 免費引擎以 Google + 彩雲為主。
-func KingsoftTranslate(ctx context.Context, from, to, text string) (string, error) {
-	return "", fmt.Errorf("金山端點需 sign 簽名（未逆向，暫未啟用）；請改用 Google 或彩雲")
-}
-
 // --- 語言代碼映射 ----------------------------------------------------------
 
 // targetLang 依服務映射目標語言代碼。

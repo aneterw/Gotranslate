@@ -332,6 +332,8 @@ function applyCfg(cfg) {
   $("#cfgSvcGoogle").checked = !!(cfg.Services && cfg.Services["google"] && cfg.Services["google"].Enabled);
   $("#cfgSvcCaiyun").checked = !!(cfg.Services && cfg.Services["caiyun"] && cfg.Services["caiyun"].Enabled);
   $("#cfgSvcKingsoft").checked = !!(cfg.Services && cfg.Services["kingsoft"] && cfg.Services["kingsoft"].Enabled);
+  $("#cfgSvcMsedge").checked = !!(cfg.Services && cfg.Services["msedge"] && cfg.Services["msedge"].Enabled);
+  $("#cfgSvcYandex").checked = !!(cfg.Services && cfg.Services["yandex"] && cfg.Services["yandex"].Enabled);
   $("#cfgSvcMicrosoft").checked = !!(cfg.Services && cfg.Services["microsoft"] && cfg.Services["microsoft"].Enabled);
   $("#cfgSvcDeepl").checked = !!(cfg.Services && cfg.Services["deepl"] && cfg.Services["deepl"].Enabled);
   $("#cfgSvcOllama").checked = !!(cfg.Services && cfg.Services["ollama"] && cfg.Services["ollama"].Enabled);
@@ -793,6 +795,7 @@ function bindEvents() {
     el.addEventListener("change", () => {
       const map = {
         cfgSvcGoogle: "google", cfgSvcCaiyun: "caiyun", cfgSvcKingsoft: "kingsoft",
+        cfgSvcMsedge: "msedge", cfgSvcYandex: "yandex",
         cfgSvcMicrosoft: "microsoft", cfgSvcDeepl: "deepl", cfgSvcOllama: "ollama", cfgSvcAi: "ai",
       };
       const name = map[el.id];
@@ -810,7 +813,7 @@ function bindEvents() {
 // 對照 HTML 全部 7 行：被勾選的顯示、其餘一律隱藏（用 class 而非 inline style，
 // 避免被 CSS 覆寫）。未勾選的服務不顯示也不請求 — 不預設補 Google/彩雲。
 function applyServiceRows() {
-  const allNames = ["google", "caiyun", "kingsoft", "microsoft", "deepl", "ollama", "ai"];
+  const allNames = ["google", "caiyun", "kingsoft", "msedge", "yandex", "microsoft", "deepl", "ollama", "ai"];
   const visible = allNames.filter(n => state.cfg && state.cfg.Services && state.cfg.Services[n] && state.cfg.Services[n].Enabled);
   const set = new Set(visible);
   allNames.forEach(n => {
@@ -933,6 +936,7 @@ function collectCfgFromForm() {
   // 勾選顯示在介面的服務（Services[name].Enabled）
   const picks = {
     cfgSvcGoogle: "google", cfgSvcCaiyun: "caiyun", cfgSvcKingsoft: "kingsoft",
+    cfgSvcMsedge: "msedge", cfgSvcYandex: "yandex",
     cfgSvcMicrosoft: "microsoft", cfgSvcDeepl: "deepl", cfgSvcOllama: "ollama", cfgSvcAi: "ai",
   };
   for (const [id, name] of Object.entries(picks)) {
@@ -1132,6 +1136,44 @@ function debounce(fn, wait = 400) {
 
 async function doTranslate() { await translateNow(); }
 
+// 金山詞霸單詞卡片（照截圖：單詞 + 英美發音 + 詞性釋義 + 變位）。
+// 僅在來源語言設「auto」且輸入是單詞時顯示；手動選了來源語言則照常翻譯。
+function esc(s) {
+  return String(s == null ? "" : s).replace(/[&<>"']/g, c =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+function isWord(s) {
+  s = String(s || "").trim();
+  return s.length > 0 && s.length <= 30 && /^[A-Za-z][A-Za-z'\-]*$/.test(s);
+}
+function wordCardHtml(c) {
+  const phon = [];
+  if (c.ph_uk) phon.push('<span class="ph-tag">uk</span>/' + esc(c.ph_uk) + '/' +
+    (c.ph_uk_url ? '<span class="ph-play" data-src="' + esc(c.ph_uk_url) + '" title="播放英音">🔊</span>' : ""));
+  if (c.ph_us) phon.push('<span class="ph-tag">us</span>/' + esc(c.ph_us) + '/' +
+    (c.ph_us_url ? '<span class="ph-play" data-src="' + esc(c.ph_us_url) + '" title="播放美音">🔊</span>' : ""));
+  let h = '<div class="wcard">';
+  h += '<div class="wcard-word">' + esc(c.word) + "</div>";
+  if (phon.length) h += '<div class="wcard-phon">' + phon.join(" &nbsp; ") + "</div>";
+  (c.parts || []).forEach(p => {
+    h += '<div class="wcard-sym"><span class="wcard-part">' + esc(p.part) + "</span>" +
+      esc((p.means || []).join("；")) + "</div>";
+  });
+  const ex = [];
+  if (c.plural) ex.push("複數：" + c.plural);
+  if (c.past) ex.push("過去式：" + c.past);
+  if (c.past_part) ex.push("過去分詞：" + c.past_part);
+  if (c.ing) ex.push("現在分詞：" + c.ing);
+  if (c.third) ex.push("第三人稱單數：" + c.third);
+  if (ex.length) h += '<div class="wcard-ex">' + ex.map(e => "<b>" + esc(e) + "</b>").join(" &nbsp; ") + "</div>";
+  (c.abbrs || []).forEach(p => {
+    h += '<div class="wcard-abbr"><span class="wcard-part">' + esc(p.part) + "</span>" +
+      esc((p.means || []).join("；")) + "</div>";
+  });
+  h += "</div>";
+  return h;
+}
+
 async function translateNow() {
   const text = $("#sourceText").value.trim();
   if (!text) return;
@@ -1166,6 +1208,22 @@ async function translateNow() {
           if (textEl) {
             textEl.textContent = r.ok ? r.text : "未能翻譯" + (r.error ? "（" + shortErr(r.error) + "）" : "");
             textEl.classList.toggle("error-text", !r.ok || !r.text);
+            // 金山詞霸：來源 auto + 單詞輸入 → 顯示單詞卡片（發音/釋義/變位）；
+            // 手動選了來源語言則維持一般翻譯結果。卡片抓取失敗就照舊顯示文字。
+            if (svc === "kingsoft" && sourceLang === "auto" && isWord(text) && r.ok) {
+              try {
+                const card = await A("KingsoftWordCard", text);
+                if (card && card.found) {
+                  textEl.innerHTML = wordCardHtml(card);
+                  textEl.querySelectorAll(".ph-play").forEach(p => {
+                    p.addEventListener("click", () => {
+                      const a = new Audio(p.dataset.src);
+                      a.play().catch(() => {});
+                    });
+                  });
+                }
+              } catch (e2) { /* 卡片失敗 → 維持一般翻譯文字 */ }
+            }
           }
           const usable = r.ok && !!r.text.trim();
           detail.querySelectorAll(".detail-btn").forEach(b => { b.disabled = !usable; });
@@ -1201,7 +1259,7 @@ async function translateNow() {
 function renderResults(results) {
   // 移除所有翻譯中狀態（含未在結果中的服務）
   $$(".svc.busy").forEach(el => el.classList.remove("busy"));
-  const keyMap = { "Google": "google", "彩雲": "caiyun", "微軟": "microsoft", "DeepL": "deepl", "Ollama": "ollama", "金山": "kingsoft", "AI": "ai" };
+  const keyMap = { "Google": "google", "彩雲": "caiyun", "金山": "kingsoft", "微軟內建": "msedge", "Yandex": "yandex", "微軟": "microsoft", "DeepL": "deepl", "Ollama": "ollama", "AI": "ai" };
   for (const r of results || []) {
     const key = keyMap[r.name] || r.name.toLowerCase();
     const el = document.querySelector(`.svc[data-svc="${key}"]`);
@@ -1230,8 +1288,8 @@ function renderResults(results) {
 }
 
 function cycleService() {
-  const order = ["auto", "google", "caiyun", "microsoft", "deepl", "kingsoft", "ollama", "ai"];
-  const labels = ["自動", "Google", "彩雲", "微軟", "DeepL", "金山", "Ollama", "AI"];
+  const order = ["auto", "google", "caiyun", "kingsoft", "msedge", "yandex", "microsoft", "deepl", "ollama", "ai"];
+  const labels = ["自動", "Google", "彩雲", "金山", "微軟內建", "Yandex", "微軟", "DeepL", "Ollama", "AI"];
   const i = order.indexOf(state.service);
   const n = (i + 1) % order.length;
   state.service = order[n];

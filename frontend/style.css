@@ -330,6 +330,27 @@ html, body {
   font-size: 12px;
 }
 
+/* 金山詞霸單詞卡片（來源 auto 且輸入為單詞時顯示） */
+.wcard { font-size: 14px; }
+.wcard-word { font-size: 18px; font-weight: 700; }
+.wcard-phon { margin: 4px 0; color: var(--text-dim); font-size: 13px; }
+.wcard-phon .ph-tag {
+  display: inline-block; min-width: 26px;
+  background: var(--accent2); color: #fff;
+  border-radius: 4px; font-size: 11px; font-weight: 600;
+  padding: 1px 4px; margin-right: 4px; text-align: center;
+}
+.wcard-phon .ph-play { cursor: pointer; opacity: .7; margin-left: 4px; }
+.wcard-phon .ph-play:hover { opacity: 1; }
+.wcard-sym { margin: 6px 0; }
+.wcard-part {
+  display: inline-block; color: var(--accent); font-weight: 600;
+  margin-right: 8px; min-width: 24px;
+}
+.wcard-ex { margin-top: 8px; font-size: 13px; color: var(--text-dim); }
+.wcard-ex b { color: var(--text); font-weight: 500; }
+.wcard-abbr { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--border); font-size: 13px; }
+
 /* 面板：.panel 為全螢幕遮罩，.panel-card 為置中卡片盒 */
 .panel {
   position: fixed;

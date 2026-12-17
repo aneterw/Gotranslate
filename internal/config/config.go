@@ -108,12 +108,14 @@ var defaultConfig = Config{
 	NaturalMode:   false,
 	SourceLang:   "", // 自動偵測
 	TargetLang:   "zh-Hant",
-	// 預設「顯示在介面」的免費引擎：Google、彩雲。其餘（金山/微軟/DeepL/Ollama/AI）
-	// 可在設定頁勾選後顯示。
+	// 預設「顯示在介面」的免費引擎：Google、彩雲。其餘（金山/微軟內建/Yandex/
+	// 微軟 BYOK/DeepL/Ollama/AI）可在設定頁勾選後顯示。
 	Services: map[string]ServiceConfig{
 		"google":    {Enabled: true},
 		"caiyun":    {Enabled: true},
 		"kingsoft":  {Enabled: false},
+		"msedge":    {Enabled: false},
+		"yandex":    {Enabled: false},
 		"microsoft": {Enabled: false},
 		"deepl":     {Enabled: false},
 		"ollama":    {Enabled: false},
