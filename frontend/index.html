@@ -269,6 +269,35 @@
     </div>
     <div class="panel-body">
     <section>
+      <h3>啟動與快捷鍵</h3>
+      <label class="chk"><input type="checkbox" id="cfgRunAtStartup"> 開機時自動載入</label>
+      <div class="row">
+        <label>開機後</label>
+        <select id="cfgStartupMode">
+          <option value="window">顯示主畫面</option>
+          <option value="tray">隱藏到托盤</option>
+        </select>
+      </div>
+      <div class="row">
+        <label>主畫面快捷鍵</label>
+        <input type="text" id="cfgHotkeyMain" placeholder="Alt+=">
+      </div>
+      <div class="row">
+        <label>截圖快捷鍵</label>
+        <input type="text" id="cfgHotkeyShot" placeholder="Alt+-">
+      </div>
+      <div class="row">
+        <label>關閉視窗時</label>
+        <select id="cfgCloseBehavior">
+          <option value="ask">每次提示（三選一）</option>
+          <option value="exit">直接完全離開</option>
+          <option value="tray">直接隱藏到系統匣</option>
+          <option value="minimize">直接最小化到工作列</option>
+        </select>
+      </div>
+      <p class="hint" style="margin:4px 0 0">快捷鍵格式：修正鍵＋主鍵（Alt/Ctrl/Shift/Win 可組合），例：Alt+=、Ctrl+Shift+T、Win+Q。儲存後立即生效；被其他程式佔用時該熱鍵註冊失敗（見 go.log）。</p>
+    </section>
+    <section>
       <h3>顯示在介面的服務</h3>
       <p class="hint">勾選要顯示在下方服務列的翻譯引擎；「自動翻譯」會並行跑所有勾選的：</p>
       <div class="svc-pick-grid">
@@ -463,6 +492,25 @@
       <button id="btnCloseHistory" class="close">×</button>
     </div>
     <div id="historyList" class="panel-body"></div>
+  </div>
+</div>
+
+<!-- 關閉確認對話框（關 X 時 Go OnBeforeClose 發 gt:close-confirm 顯示） -->
+<div id="closeConfirm" class="panel" style="display:none">
+  <div class="panel-card" style="width:320px">
+    <div class="panel-head">
+      <span>離開 GoTranslate？</span>
+    </div>
+    <div class="panel-body" style="padding:14px 16px">
+      <p class="hint" style="margin:0 0 10px">視窗右上角 X 已按下。選一個動作：</p>
+      <div style="display:flex;flex-direction:column;gap:8px">
+        <button id="closeOptExit" class="btn primary" type="button">完全離開（結束程式）</button>
+        <button id="closeOptTray" class="btn" type="button">隱藏到系統匣（托盤繼續執行）</button>
+        <button id="closeOptMin" class="btn" type="button">最小化到工作列</button>
+      </div>
+      <label class="chk" style="margin-top:10px"><input type="checkbox" id="closeRemember"> 記住我的選擇，以後不再提示</label>
+      <button id="closeCancel" class="btn" type="button" style="margin-top:10px;width:100%">取消</button>
+    </div>
   </div>
 </div>
 

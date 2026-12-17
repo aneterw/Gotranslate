@@ -30,7 +30,17 @@ type App struct {
 	ctx context.Context
 	// 內建截圖：BeginScreenShot 前記住的視窗狀態，EndScreenShot 時還原
 	savedX, savedY, savedW, savedH int
-	lastShot string // 最近一次截圖（base64 PNG），供前端選區後裁剪
+	savedStatePhys bool // 截圖前狀態是否 Win32 物理像素（EndScreenShot 走哪條還原路）
+	lastShot          string // 最近一次截圖（base64 PNG），供前端選區後裁剪
+	trayIconBytes                  []byte // embed 的 ico 內容，托盤圖示用（tray.go）
+	// 全域快捷鍵（hotkey.go）：id 1=主畫面、id 2=截圖 OCR
+	hotkeys    *HotkeyState
+	hotkeyMain string
+	hotkeyShot string
+	// 關閉確認（OnBeforeClose）：forceQuit＝程式路徑（托盤「退出」等）直接關，
+	// 不彈提示；closePending＝前端三選一對話顯示中，擋重入 X
+	forceQuit    bool
+	closePending bool
 }
 
 // NewApp 建立 App。
@@ -38,9 +48,21 @@ func NewApp() *App {
 	return &App{}
 }
 
+// ApplyWindowIcon 把 embed 的 ico 執行期灌成視窗圖示（標題列＋工作列）。
+// Wails 建視窗時從 embed 資源 set icon 這條路在某些環境失效（工作列無圖示，
+// 2026-12-17），改執行期 WM_SETICON 直接灌，穩。
+func (a *App) ApplyWindowIcon() {
+	if len(a.trayIconBytes) == 0 {
+		return
+	}
+	setWindowIconFromBytes(a.trayIconBytes)
+}
+
 // Startup 在 Wails 啟動時呼叫。
 func (a *App) Startup(ctx context.Context) {
 	a.ctx = ctx
+	// 視窗圖示：執行期 WM_SETICON 灌 embed ico（標題列＋工作列）
+	a.ApplyWindowIcon()
 	// 依設定的 history_limit 同步執行期歷史上限（預設 200），
 	// 讓「歷史」頁真正保留設定筆數，而非被後端硬編 200 淘汰。
 	if cfg, err := config.Load(); err == nil {
@@ -49,11 +71,165 @@ func (a *App) Startup(ctx context.Context) {
 			n = 200
 		}
 		history.SetLimit(n)
+		// 全域快捷鍵：主畫面（預設 Alt+=）＋截圖 OCR（預設 Alt+-）
+		a.hotkeyMain = cfg.HotkeyMain
+		a.hotkeyShot = cfg.HotkeyShot
+	}
+	if a.hotkeys == nil {
+		a.RefreshHotkeys(a.hotkeyMain, a.hotkeyShot)
+	}
+	// 開機自動載入「隱藏到托盤」模式（-starttray）：稍候視窗建立後隱藏，
+	// 留托盤圖示待命。延遲確保 Wails 已建視窗再隱藏，免 hide 落空。
+	if IsStartTrayArg(os.Args[1:]) {
+		go func() {
+			time.Sleep(800 * time.Millisecond)
+			if a.ctx != nil {
+				runtime.WindowHide(a.ctx)
+				log.Printf("[startup] -starttray → 隱藏到托盤")
+			}
+		}()
 	}
 }
 
 // Shutdown 在 Wails 關閉時呼叫。
-func (a *App) Shutdown(ctx context.Context) {}
+func (a *App) Shutdown(ctx context.Context) {
+	if a.hotkeys != nil {
+		a.hotkeys.StopHotkeys()
+	}
+}
+
+// =====================================================================
+// 全域快捷鍵與開機自動啟動
+// =====================================================================
+
+const (
+	hotkeyIDMain = 1 // 主畫面快捷鍵
+	hotkeyIDShot = 2 // 截圖 OCR 快捷鍵
+)
+
+// RefreshHotkeys 以新快捷鍵字串重註冊全域熱鍵（改鍵走熱鍵執行緒自身，免跨執行緒殘留）。
+// 啟動（Startup）與設定變更（SaveConfig）各跑一次。
+func (a *App) RefreshHotkeys(mainSpec, shotSpec string) {
+	a.hotkeyMain = mainSpec
+	a.hotkeyShot = shotSpec
+	specs := map[uint32]string{hotkeyIDMain: mainSpec, hotkeyIDShot: shotSpec}
+	if a.hotkeys == nil {
+		a.hotkeys = StartHotkeys(specs, a.onHotkey)
+		return
+	}
+	// 既有執行緒上重註冊（先解全部舊的再套新的）
+	a.hotkeys.UpdateHotkeys(specs)
+}
+
+// onHotkey 在熱鍵執行緒上派發：1=顯示主畫面、2=截圖 OCR（走托盤同一路徑）。
+func (a *App) onHotkey(id uint32) {
+	if a.ctx == nil {
+		return
+	}
+	switch id {
+	case hotkeyIDMain:
+		if !showMainWin32() {
+			runtime.WindowShow(a.ctx)
+		}
+		log.Printf("[hotkey] 主畫面快捷鍵 → 顯示主視窗")
+	case hotkeyIDShot:
+		log.Printf("[hotkey] 截圖快捷鍵 → 截圖 OCR")
+		a.trayScreenshot()
+	}
+}
+
+// SetAutoStart 開/關開機自動啟動（HKCU Run，免提權）。
+// trayMode=true 時 Run 值附 -starttray 參（啟動後隱藏到托盤）。
+func (a *App) SetAutoStart(enabled, trayMode bool) error {
+	if err := SetAutoStart(enabled, trayMode); err != nil {
+		return err
+	}
+	log.Printf("[autostart] 開機自動啟動 %v（tray 模式=%v）", enabled, trayMode)
+	return nil
+}
+
+// GetAutoStart 回傳 Run 鍵是否已註冊本 APP。
+func (a *App) GetAutoStart() bool {
+	return AutoStartEnabled()
+}
+
+// =====================================================================
+// 關閉視窗三選一（Wails OnBeforeClose 鉤子，main.go options 掛上）
+// =====================================================================
+
+// OnBeforeClose 攔下視窗 X 關閉，回 true 阻止。
+// 邏輯：
+//   - forceQuit（已選「完全離開」或程式路徑如托盤退出）→ false 放行
+//   - config.CloseBehavior != "ask"（記住過）→ 直接執行對應動作並回 true 阻止 X 預設關閉
+//   - "ask"（預設）→ 發 event gt:close-confirm 給前端彈三選一對話，回 true 等答覆
+func (a *App) OnBeforeClose(ctx context.Context) bool {
+	if a.forceQuit {
+		return false // 已決定的真正離開：放行
+	}
+	if a.ctx == nil {
+		return false
+	}
+	cfg, err := config.Load()
+	if err == nil && cfg.CloseBehavior != "ask" && cfg.CloseBehavior != "" {
+		if cfg.CloseBehavior == "exit" {
+			// 記住「完全離開」：X 直接放行真正關閉（別回 true，否则關不掉）
+			log.Printf("[close] 記住動作＝exit，直接離開")
+			return false
+		}
+		a.doCloseAction(cfg.CloseBehavior)
+		return true // 隱藏/最小化：動作已執行，阻止 X 預設關閉路徑
+	}
+	if a.closePending {
+		return true // 對話已顯示中，擋重入 X
+	}
+	a.closePending = true
+	log.Printf("[close] 彈三選一對話（完全離開/隱藏到系統匣/最小化）")
+	runtime.EventsEmit(a.ctx, "gt:close-confirm")
+	return true
+}
+
+// doCloseAction 依動作執行：exit＝全關；tray＝隱藏到托盤；minimize＝縮到工作列。
+func (a *App) doCloseAction(action string) {
+	switch action {
+	case "tray":
+		runtime.WindowHide(a.ctx)
+		log.Printf("[close] 隱藏到系統匣")
+	case "minimize":
+		runtime.WindowMinimise(a.ctx)
+		log.Printf("[close] 最小化到工作列")
+	default: // exit
+		a.forceQuit = true // 放行真正關閉
+		log.Printf("[close] 完全離開")
+	}
+}
+
+// CloseDecision 是前端三選一對話的答覆（Wails binding）。
+// action：exit/tray/minimize；remember=true 時存「直接做此動作、不再提示」。
+func (a *App) CloseDecision(action string, remember bool) {
+	a.closePending = false
+	if remember {
+		cfg, err := config.Load()
+		if err == nil {
+			cfg.CloseBehavior = action
+			if sErr := cfg.Save(); sErr != nil {
+				log.Printf("[close] 存記住設定失敗: %v", sErr)
+			} else {
+				log.Printf("[close] 已記住：%s（不再提示）", action)
+			}
+		}
+	}
+	a.doCloseAction(action)
+	if action == "exit" {
+		// forceQuit 已設 → OnBeforeClose 放行；主動 Quit 觸發關閉流程
+		runtime.Quit(a.ctx)
+	}
+}
+
+// CloseCancel 是前端對話「取消」：只收對話框、視窗照開（解擋重入旗標）。
+func (a *App) CloseCancel() {
+	a.closePending = false
+	log.Printf("[close] 對話取消，視窗照開")
+}
 
 // =====================================================================
 // 視窗控制
@@ -80,40 +256,65 @@ type ScreenshotInfo struct {
 	Height int    `json:"height"`
 }
 
-// BeginScreenShot 內建截圖：隱藏視窗 → GDI 抓整屏 → 視窗放大到工作區顯示截圖
-// （前端在視窗上畫拖框選區）。截圖不包含本 APP 自身。
-// 一進門就設 lastShot="pending"：看門狗可能已帶著 in-flight 的 fit 進入 Go
-//（此刻 lastShot 還空），放大視窗後它才落地 WindowSetSize(400,h) → 全屏選區
-// 被縮回小方塊。提前設標記，截圖全程（含 in-flight）任何 fit 都被跳過。
+// BeginScreenShot 內建截圖：還原（解除最小化）→ 隱藏視窗 → GDI 抓整屏 →
+// 視窗放大到工作區顯示截圖（前端在視窗上畫拖框選區）。截圖不包含本 APP 自身。
+// 最小化/隱藏中也可靠：位置走 Win32 GetWindowPlacement（最小化也回正常位置），
+// 放大走 Win32 SetWindowPos（隱藏中即時生效，免 Wails resize 迴圈全失敗）。
+// 一進門就設 lastShot="pending"：看門狗可能已帶著 in-flight 的 fit 進入 Go，
+// 放大視窗後它才落地 WindowSetSize(400,h) → 全屏選區被縮回小方塊。
 func (a *App) BeginScreenShot() (ScreenshotInfo, error) {
 	a.lastShot = "pending"
-	a.savedX, a.savedY = runtime.WindowGetPosition(a.ctx)
-	a.savedW, a.savedH = runtime.WindowGetSize(a.ctx)
+	// 最小化中先還原（SW_RESTORE）再量測：最小化視窗量測全 0，
+	// 還原後 GetWindowRect 才回真實位置大小。
+	if isMinimised() {
+		restoreFromMinimise()
+	}
+	// 記原狀態：Win32 量測（物理像素）；取不到落回 Wails，再 0 值落回預設 400x560。
+	a.savedStatePhys = false
+	if x, y, w, h, ok := normalWindowRect(); ok {
+		a.savedX, a.savedY, a.savedW, a.savedH = x, y, w, h
+		a.savedStatePhys = true
+	} else {
+		a.savedX, a.savedY = runtime.WindowGetPosition(a.ctx)
+		a.savedW, a.savedH = runtime.WindowGetSize(a.ctx)
+	}
+	if a.savedW <= 0 || a.savedH <= 0 {
+		a.savedW, a.savedH = 400, 560 // 預設視窗尺寸兜底（EndScreenShot 還原用）
+	}
 	runtime.WindowHide(a.ctx)
 	time.Sleep(250 * time.Millisecond) // 等隱藏完成，視窗才不在截圖裡
-	b64, w, h, err := captureScreenPNG()
+	// 截「虛擬桌面全幅」（所有顯示器並集）：5120x1440 單超寬屏＝整屏，
+	// 多螢幕也全含。左上角 (vx,vy) 可能負（副屏在主屏左側）。
+	b64, w, h, vx, vy, err := captureVirtualScreenPNG()
 	if err != nil {
 		a.lastShot = ""
-		runtime.WindowShow(a.ctx)
+		a.showMainWindow()
 		return ScreenshotInfo{}, fmt.Errorf("截圖失敗: %v", err)
 	}
 	a.lastShot = b64
-	// kbinani/screenshot 的物理像素邊界（含多螢幕/DPI 處理），視窗放大過去
-	dx, dy, ww, wh := DisplayBounds()
-	runtime.WindowSetPosition(a.ctx, dx, dy)
-	for i := 0; i < 5; i++ {
-		runtime.WindowSetSize(a.ctx, ww, wh)
-		time.Sleep(120 * time.Millisecond)
-		aw, ah := runtime.WindowGetSize(a.ctx)
-		if aw >= ww/2 && ah >= wh/2 {
-			break
-		}
-	}
-	aw, ah := runtime.WindowGetSize(a.ctx)
-	log.Printf("[screenshot] window %dx%d -> %dx%d (display %dx%d at %d,%d)", a.savedW, a.savedH, aw, ah, ww, wh, dx, dy)
+	// 選區視窗＝整個虛擬桌面（全螢幕選區，1:1 無 letterbox 黑邊）。
+	setMainWindowSizePhysical(vx, vy, w, h)
+	aw, ah := a.mainWindowSize()
+	log.Printf("[screenshot] window %dx%d -> %dx%d at %d,%d (virtual %dx%d at %d,%d)", a.savedW, a.savedH, aw, ah, vx, vy, w, h, vx, vy)
 	// 放大後保持隱藏：前端把選區 UI（黑底＋提示＋截圖）掛好後呼叫 RevealScreenShot
 	// 才顯示視窗 — 避免「全屏空白閃一下、才出現截圖」的中段閃爍。
 	return ScreenshotInfo{Base64: b64, Width: w, Height: h}, nil
+}
+
+// showMainWindow 顯示主視窗（Win32 SW_SHOWNORMAL 隱藏中也可靠；HWND 取不到落回 Wails）。
+func (a *App) showMainWindow() {
+	if !showMainWin32() {
+		runtime.WindowShow(a.ctx)
+	}
+}
+
+// mainWindowSize 回傳主視窗目前大小（Win32 物理像素優先，取不到落回 Wails）。
+func (a *App) mainWindowSize() (int, int) {
+	_, _, w, h, ok := normalWindowRect()
+	if ok {
+		return w, h
+	}
+	return runtime.WindowGetSize(a.ctx)
 }
 
 // RevealScreenShot 前端選區 UI 就緒後顯示視窗（截圖全屏畫面一次到位、無閃爍）。
@@ -122,18 +323,33 @@ func (a *App) RevealScreenShot() {
 	if a.lastShot == "" {
 		return
 	}
-	runtime.WindowShow(a.ctx)
+	a.showMainWindow()
 }
 
-// EndScreenShot 還原視窗到截圖前的大小位置（前端選完區或按 Esc 後呼叫）。
+// EndScreenShot 結束選區：視窗縮回正常尺寸、**置中於整個虛擬桌面（偏上 1/3 處）**
+//（前端選完區或按 Esc 後呼叫）。
 func (a *App) EndScreenShot() {
 	if a.lastShot == "" {
 		return
 	}
-	runtime.WindowSetPosition(a.ctx, a.savedX, a.savedY)
-	runtime.WindowSetSize(a.ctx, a.savedW, a.savedH)
-	runtime.WindowShow(a.ctx) // 保險：若尚未 Reveal 也確保還原後可見
+	// 正常尺寸：截圖前記的原大小；取不到用預設 400x560
+	aw, ah := a.savedW, a.savedH
+	if aw <= 0 || ah <= 0 {
+		aw, ah = 400, 560
+	}
+	// 置中於虛擬桌面（涵蓋所有螢幕），垂直偏上 1/3——「螢幕正中間」
+	vx, vy, vw, vh := VirtualScreenBounds()
+	cx := vx + (vw-aw)/2
+	cy := vy + vh/4
+	if a.savedStatePhys && a.savedW > 0 && a.savedH > 0 {
+		setMainWindowSizePhysical(cx, cy, aw, ah)
+	} else {
+		runtime.WindowSetSize(a.ctx, aw, ah)
+		runtime.WindowSetPosition(a.ctx, cx, cy)
+	}
+	a.showMainWindow() // 保險：若尚未 Reveal 也確保還原後可見
 	a.lastShot = ""
+	log.Printf("[screenshot] 選區結束 → 視窗 %dx%d 置中 %d,%d（virtual %dx%d）", aw, ah, cx, cy, vw, vh)
 }
 
 // FitWindowHeight 依前端量到的內容高度調整視窗高度。
@@ -241,27 +457,27 @@ func (a *App) StartClipboardWatch(enabled bool) {
 
 // ServiceInfo 描述一個翻譯服務的狀態（UI 顯示用）。
 type ServiceInfo struct {
-	Name    string `json:"name"`
-	Icon    string `json:"icon"`
-	Enabled bool   `json:"enabled"`
-	IsBuilt bool   `json:"is_built"` // 內建（免 key）
+	Name    string   `json:"name"`
+	Icon    string   `json:"icon"`
+	Enabled bool     `json:"enabled"`
+	IsBuilt bool     `json:"is_built"` // 內建（免 key）
 	Models  []string `json:"models,omitempty"`
 }
 
 // Service 是一次翻譯結果。
 type Service struct {
-	Name        string `json:"name"`
-	Text        string `json:"text"`
-	ElapsedMs   int64  `json:"elapsed_ms"`
-	OK          bool   `json:"ok"`
-	Error       string `json:"error,omitempty"`
+	Name         string `json:"name"`
+	Text         string `json:"text"`
+	ElapsedMs    int64  `json:"elapsed_ms"`
+	OK           bool   `json:"ok"`
+	Error        string `json:"error,omitempty"`
 	DetectedLang string `json:"detected_lang,omitempty"`
 }
 
 // Translate 用指定服務翻譯。service 為 "auto" 時走 Google + 彩雲並行。
 // 若 service 為 ""，則回傳目前「勾選顯示」的全部服務結果（多引擎並排）。
 // recordHistory=false 供「偵測語言」等輔助呼叫使用：只翻譯、不寫入歷史
-//（否則偵測固定走 Google，會在歷史塞滿使用者沒要求過的 Google 筆）。
+// （否則偵測固定走 Google，會在歷史塞滿使用者沒要求過的 Google 筆）。
 func (a *App) Translate(text, sourceLang, targetLang, service string, recordHistory bool) ([]Service, error) {
 	text = strings.TrimSpace(text)
 	if text == "" {
@@ -577,6 +793,11 @@ func (a *App) SaveConfig(jsonStr string) error {
 	}
 	if err := cfg.Save(); err != nil {
 		return fmt.Errorf("寫 %s 失敗: %v", config.ConfigPath(), err)
+	}
+	// 快捷鍵／開機自動啟動變更要「即時生效」（存檔同時）：
+	a.RefreshHotkeys(cfg.HotkeyMain, cfg.HotkeyShot)
+	if err := a.SetAutoStart(cfg.RunAtStartup, cfg.StartupMode == "tray"); err != nil {
+		log.Printf("[config] 套用開機自動啟動失敗: %v", err)
 	}
 	return nil
 }

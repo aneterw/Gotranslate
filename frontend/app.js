@@ -115,6 +115,11 @@ function normalizeCfg(c) {
     TargetLang: pick("target_lang", "TargetLang"),
     FontFamily: pick("font_family", "FontFamily") || "",
     HistoryLimit: pick("history_limit", "HistoryLimit"),
+    RunAtStartup: pick("run_at_startup", "RunAtStartup") === true,
+    StartupMode: pick("startup_mode", "StartupMode") || "window",
+    HotkeyMain: pick("hotkey_main", "HotkeyMain") || "Alt+=",
+    HotkeyShot: pick("hotkey_shot", "HotkeyShot") || "Alt+-",
+    CloseBehavior: pick("close_behavior", "CloseBehavior") || "ask",
   };
   const services = pick("services", "Services") || {};
   out.Services = {};
@@ -319,6 +324,9 @@ async function initInner() {
   if (state.cfg.AlwaysOnTop) A("SetAlwaysOnTop", true).catch(() => {});
   fitWindowHeight();
   listenClipboard();
+  listenTrayEvents();
+  listenCloseConfirm();
+  bindCloseConfirm();
   startClipboardWatch();
   // JS 版本戳記：跟後端 [build] 戳記配對，一眼確認 WebView2 跑的是新版 JS
   //（快取舊 JS 時，後端 [build] 是新版、[frontend] 會缺或顯示舊版號）
@@ -348,6 +356,11 @@ function applyCfg(cfg) {
   $("#cfgTop").checked = cfg.AlwaysOnTop;
   $("#cfgClipWatch").checked = state.clipWatch;
   $("#cfgHistoryLimit").value = cfg.HistoryLimit || 200;
+  $("#cfgRunAtStartup").checked = !!cfg.RunAtStartup;
+  $("#cfgStartupMode").value = cfg.StartupMode || "window";
+  $("#cfgHotkeyMain").value = cfg.HotkeyMain || "Alt+=";
+  $("#cfgHotkeyShot").value = cfg.HotkeyShot || "Alt+-";
+  $("#cfgCloseBehavior").value = cfg.CloseBehavior || "ask";
   $("#cfgMsKey").value = (cfg.Services && cfg.Services["microsoft"] && cfg.Services["microsoft"].Key) || "";
   $("#cfgMsEndpoint").value = (cfg.Services && cfg.Services["microsoft"] && cfg.Services["microsoft"].Endpoint) || "";
   $("#cfgMsRegion").value = (cfg.Services && cfg.Services["microsoft"] && cfg.Services["microsoft"].Region) || "";
@@ -887,6 +900,49 @@ function listenClipboard() {
   }
 }
 
+// 托盤選單 event（Go 端 tray.go 發出）：
+//   - gt:tray-screenshot：BeginScreenShot 完成，掛內建截圖選區 UI（同相機鍵流程）
+function listenTrayEvents() {
+  const rt = window.runtime || (window.wails && window.wails.runtime);
+  if (!rt || !rt.EventsOn) return;
+  rt.EventsOn("gt:tray-screenshot", function (shot) {
+    shotActive = true;
+    openShotSelect(shot);
+  });
+}
+
+// 關閉確認對話框：Go OnBeforeClose 攔 X 後發 gt:close-confirm，
+// 顯示三選一（完全離開／隱藏到系統匣／最小化）＋「記住不再提示」。
+function listenCloseConfirm() {
+  const rt = window.runtime || (window.wails && window.wails.runtime);
+  if (!rt || !rt.EventsOn) return;
+  rt.EventsOn("gt:close-confirm", function () {
+    showCloseConfirm();
+  });
+}
+
+function showCloseConfirm() {
+  const dlg = $("#closeConfirm");
+  if (!dlg) return;
+  $("#closeRemember").checked = false;
+  dlg.style.display = "flex";
+}
+
+function bindCloseConfirm() {
+  const pick = (action) => {
+    const remember = $("#closeRemember").checked;
+    $("#closeConfirm").style.display = "none";
+    A("CloseDecision", action, remember).catch((e) => toast("關閉動作失敗: " + ((e && e.message) || e)));
+  };
+  $("#closeOptExit").addEventListener("click", () => pick("exit"));
+  $("#closeOptTray").addEventListener("click", () => pick("tray"));
+  $("#closeOptMin").addEventListener("click", () => pick("minimize"));
+  $("#closeCancel").addEventListener("click", () => {
+    $("#closeConfirm").style.display = "none";
+    A("CloseCancel").catch(() => {});
+  });
+}
+
 function startClipboardWatch() {
   A("StartClipboardWatch", state.clipWatch).catch(() => {});
 }
@@ -1013,6 +1069,12 @@ function collectCfgFromForm() {
   };
   // OCR 引擎：windows（內建）/ rapid（RapidOCR，需先下載模型）
   cfg.OcrEngine = $("#cfgOcrEngine").value || cfg.OcrEngine || "windows";
+  // 啟動與快捷鍵
+  cfg.RunAtStartup = $("#cfgRunAtStartup").checked;
+  cfg.StartupMode = $("#cfgStartupMode").value || "window";
+  cfg.HotkeyMain = $("#cfgHotkeyMain").value.trim() || "Alt+=";
+  cfg.HotkeyShot = $("#cfgHotkeyShot").value.trim() || "Alt+-";
+  cfg.CloseBehavior = $("#cfgCloseBehavior").value || "ask";
   const llm = cfg.LLM || {};
   cfg.LLM = {
     ...llm,
@@ -1043,6 +1105,7 @@ function bindAutoSave() {
     "cfgHistoryLimit", "cfgMsKey", "cfgMsEndpoint", "cfgMsRegion",
     "cfgDeeplKey", "cfgOllamaBase", "cfgOllamaModel",
     "cfgLlmBase", "cfgLlmKey", "cfgLlmModel", "cfgOcrEngine",
+    "cfgRunAtStartup", "cfgStartupMode", "cfgHotkeyMain", "cfgHotkeyShot",
     "cfgTtsEngine", "cfgTtsVoiceMode", "cfgTtsVoice", "cfgTtsVoiceZh", "cfgTtsVoiceEn", "cfgTtsVoiceJa", "cfgTtsEdgeVoice", "cfgTtsPlayer", "cfgTtsSpeed",
   ];
   ids.forEach(id => {
@@ -1072,6 +1135,11 @@ function toWireConfig(cfg) {
     target_lang: cfg.TargetLang || "zh-Hant",
     always_on_top: !!cfg.AlwaysOnTop,
     history_limit: cfg.HistoryLimit || 200,
+    run_at_startup: !!cfg.RunAtStartup,
+    startup_mode: cfg.StartupMode || "window",
+    hotkey_main: cfg.HotkeyMain || "Alt+=",
+    hotkey_shot: cfg.HotkeyShot || "Alt+-",
+    close_behavior: cfg.CloseBehavior || "ask",
     services: {},
     ollama: { base_url: o.BaseURL || "", model: o.Model || "" },
     ocr_engine: cfg.OcrEngine || "windows",

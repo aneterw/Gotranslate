@@ -26,11 +26,14 @@ var frontend embed.FS
 // 視窗圖示：icon.rc 以資源 ID 3（Wails 的 winc.AppIconID）內嵌 icon.ico，
 // 經 windres 編成 rsrc.syso，連結進 exe 後檔案總管與標題列都會顯示圖示。
 // 重建指令：windres -i icon.rc -o rsrc.syso -O coff -F pe-x86-64
+//
 //go:embed icon/icon.ico
 var iconData []byte
 
 // buildID 寫入 go.log 的啟動版本戳記。建置時可用
-//   -ldflags "-X main.buildID=20261216"
+//
+//	-ldflags "-X main.buildID=20261216"
+//
 // 蓋成日期戳記；沒蓋就顯示 "dev"。
 var buildID = "dev"
 
@@ -55,16 +58,24 @@ func main() {
 
 	a := app.NewApp()
 
+	// WebView2 殘留清理：啟動時清舊 session 孤兒（父 PID 已死的 msedgewebview2）
+	app.KillOrphanWebView2()
+
+	// 系統托盤：執行中顯示托盤圖示，左鍵 → 顯示主視窗；程式結束前移除。
+	a.StartTray(iconData)
+	defer a.StopTray()
+
 	err := wails.Run(&options.App{
-		Title:        "GoTranslate",
-		Width:        400,
-		Height:       560,
-		MinWidth:     400,
-		MinHeight:    260,
-		Assets:       frontend,
-		OnStartup:    a.Startup,
-		OnShutdown:   a.Shutdown,
-		Bind:         []interface{}{a},
+		Title:      "GoTranslate",
+		Width:      400,
+		Height:     560,
+		MinWidth:   400,
+		MinHeight:  260,
+		Assets:     frontend,
+		OnStartup:     a.Startup,
+		OnShutdown:    a.Shutdown,
+		OnBeforeClose: a.OnBeforeClose,
+		Bind:       []interface{}{a},
 		Windows: &windows.Options{
 			WebviewIsTransparent: false,
 			WindowIsTranslucent:  false,
@@ -73,4 +84,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	// WebView2 子進程樹（browser/renderer/GPU）不自動退：退前殺本程序的
+	// msedgewebview2 後代，防殘留。
+	app.KillWebView2Descendants(uint32(os.Getpid()))
 }

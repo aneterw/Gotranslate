@@ -5,6 +5,7 @@ go 1.27.4
 require (
 	github.com/ApesPlan/OpenCC-go v0.0.2
 	github.com/chennqqi/go-rapidocr v0.1.2
+	github.com/energye/systray v1.0.3
 	github.com/go-ole/go-ole v1.3.0
 	github.com/gorilla/websocket v1.5.3
 	github.com/kbinani/screenshot v0.0.0-20250624051815-089614a94018

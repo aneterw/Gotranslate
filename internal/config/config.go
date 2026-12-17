@@ -12,17 +12,17 @@ import (
 
 // ServiceConfig 描述單一翻譯服務的設定。
 type ServiceConfig struct {
-	Enabled bool   `json:"enabled"`
-	Key     string `json:"key,omitempty"`      // BYOK 服務的 API key
+	Enabled  bool   `json:"enabled"`
+	Key      string `json:"key,omitempty"`      // BYOK 服務的 API key
 	Endpoint string `json:"endpoint,omitempty"` // 可選端點覆寫
-	Region  string `json:"region,omitempty"`   // 區域（微軟用）
+	Region   string `json:"region,omitempty"`   // 區域（微軟用）
 }
 
 // LLMConfig 是 OpenAI 相容端點（AI 翻譯 / 在地 Ollama）的設定。
 type LLMConfig struct {
-	BaseURL   string `json:"base_url"`
-	APIKey    string `json:"api_key"`
-	Model     string `json:"model"`
+	BaseURL     string   `json:"base_url"`
+	APIKey      string   `json:"api_key"`
+	Model       string   `json:"model"`
 	Temperature *float64 `json:"temperature,omitempty"`
 }
 
@@ -59,30 +59,30 @@ func (o *OllamaConfig) ListModels() []string {
 // SAPI 與 Edge 兩套語音分開保存，互不覆蓋：
 // SAPI 用 Voice/VoiceZh/VoiceEn/VoiceJa，Edge TTS 用 EdgeVoice。
 type TTSConfig struct {
-	Engine       string `json:"engine"`        // "edge"（Edge TTS 串流）或 "sapi"（系統音）
-	VoiceMode    string `json:"voice_mode"`    // SAPI：「auto」「fixed」「per_lang」
-	Voice        string `json:"voice"`         // SAPI 預設語音（VoiceMode=fixed 時使用）
-	VoiceZh      string `json:"voice_zh"`      // SAPI 中文語音
-	VoiceEn      string `json:"voice_en"`      // SAPI 英文語音
-	VoiceJa      string `json:"voice_ja"`      // SAPI 日文語音
-	EdgeVoice    string `json:"edge_voice"`    // Edge TTS 語音（如 "zh-CN-YunyangNeural"；空 = auto）
-	Player       string `json:"player"`        // Edge 播放方式："webview"（內建）、"mpv"（外部 mpv）、"system"（系統預設播放器）
-	Speed        string `json:"speed"`         // 預設 "1.15"
+	Engine    string `json:"engine"`     // "edge"（Edge TTS 串流）或 "sapi"（系統音）
+	VoiceMode string `json:"voice_mode"` // SAPI：「auto」「fixed」「per_lang」
+	Voice     string `json:"voice"`      // SAPI 預設語音（VoiceMode=fixed 時使用）
+	VoiceZh   string `json:"voice_zh"`   // SAPI 中文語音
+	VoiceEn   string `json:"voice_en"`   // SAPI 英文語音
+	VoiceJa   string `json:"voice_ja"`   // SAPI 日文語音
+	EdgeVoice string `json:"edge_voice"` // Edge TTS 語音（如 "zh-CN-YunyangNeural"；空 = auto）
+	Player    string `json:"player"`     // Edge 播放方式："webview"（內建）、"mpv"（外部 mpv）、"system"（系統預設播放器）
+	Speed     string `json:"speed"`      // 預設 "1.15"
 }
 
 // Config 是 GoTranslate 的完整設定。
 type Config struct {
 	// 介面
 	AlwaysOnTop bool   `json:"always_on_top"`
-	Language    string `json:"language"` // UI 語言，預設 "zh-TW"
+	Language    string `json:"language"`    // UI 語言，預設 "zh-TW"
 	FontFamily  string `json:"font_family"` // 介面字型，空 = 系統預設
 
 	// 翻譯
-	AutoTranslate bool   `json:"auto_translate"` // 自動翻譯（輸入即翻）
-	NaturalMode   bool   `json:"natural_mode"`   // 自然翻譯 vs 自動翻譯
-	SourceLang    string `json:"source_lang"`    // "" = 自動偵測
-	TargetLang    string `json:"target_lang"`    // 預設 "zh-Hant"
-	Services      map[string]ServiceConfig `json:"services"` // 各服務設定
+	AutoTranslate bool                     `json:"auto_translate"` // 自動翻譯（輸入即翻）
+	NaturalMode   bool                     `json:"natural_mode"`   // 自然翻譯 vs 自動翻譯
+	SourceLang    string                   `json:"source_lang"`    // "" = 自動偵測
+	TargetLang    string                   `json:"target_lang"`    // 預設 "zh-Hant"
+	Services      map[string]ServiceConfig `json:"services"`       // 各服務設定
 
 	// 本地模型
 	Ollama OllamaConfig `json:"ollama"`
@@ -98,6 +98,15 @@ type Config struct {
 
 	// 歷史
 	HistoryLimit int `json:"history_limit"` // 預設 200
+
+	// 啟動與快捷鍵
+	RunAtStartup bool   `json:"run_at_startup"` // 開機時自動載入（HKCU Run 鍵）
+	StartupMode  string `json:"startup_mode"`   // "window"（顯示主畫面）或 "tray"（隱藏到托盤）
+	HotkeyMain   string `json:"hotkey_main"`    // 主畫面快捷鍵，預設 "Alt+="
+	HotkeyShot   string `json:"hotkey_shot"`    // 截圖快捷鍵，預設 "Alt+-"
+
+	// 關閉視窗行為
+	CloseBehavior string `json:"close_behavior"` // "ask"（每次彈三選一）/ "exit" / "tray" / "minimize"（記住後直接做）
 }
 
 var defaultConfig = Config{
@@ -106,8 +115,8 @@ var defaultConfig = Config{
 	FontFamily:    "",
 	AutoTranslate: true,
 	NaturalMode:   false,
-	SourceLang:   "", // 自動偵測
-	TargetLang:   "zh-Hant",
+	SourceLang:    "", // 自動偵測
+	TargetLang:    "zh-Hant",
 	// 預設「顯示在介面」的免費引擎：Google、彩雲。其餘（金山/微軟內建/Yandex/
 	// 微軟 BYOK/DeepL/Ollama/AI）可在設定頁勾選後顯示。
 	Services: map[string]ServiceConfig{
@@ -138,6 +147,11 @@ var defaultConfig = Config{
 		Speed:     "1.15",
 	},
 	HistoryLimit: 200,
+	RunAtStartup: false,
+	StartupMode:  "window",
+	HotkeyMain:   "Alt+=",
+	HotkeyShot:   "Alt+-",
+	CloseBehavior: "ask",
 }
 
 const configFileName = "config.json"
@@ -222,6 +236,20 @@ func Load() (*Config, error) {
 	}
 	if cfg.OcrEngine == "" {
 		cfg.OcrEngine = defaultConfig.OcrEngine
+	}
+	if cfg.StartupMode == "" {
+		cfg.StartupMode = defaultConfig.StartupMode
+	}
+	if cfg.HotkeyMain == "" {
+		cfg.HotkeyMain = defaultConfig.HotkeyMain
+	}
+	if cfg.HotkeyShot == "" {
+		cfg.HotkeyShot = defaultConfig.HotkeyShot
+	}
+	// close_behavior 缺省＝"ask"（每次彈提示）。舊檔無此欄位＝從未存過，補回 ask；
+	// 一旦有值（ask/exit/tray/minimize）就以檔案為準。
+	if cfg.CloseBehavior == "" {
+		cfg.CloseBehavior = defaultConfig.CloseBehavior
 	}
 
 	return &cfg, nil
