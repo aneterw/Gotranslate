@@ -193,6 +193,41 @@ html, body {
   gap: 6px;
 }
 
+/* 視窗被卡住「螢幕可用區域」（內容超螢幕高度）時：
+   上方固定列（工具列/輸入區/語言列）不動，服務列區內部滾動（像輸入框）。
+   純 CSS flex 收斂：body.svc-scroll 時 .app 固定 100vh，
+   .service-rows flex:1 + min-height:0 + overflow-y:auto → 滾動條必現。 */
+body.svc-scroll .app {
+  height: 100vh;
+  min-height: 0;
+}
+body.svc-scroll .toolbar,
+body.svc-scroll .source-area,
+body.svc-scroll .lang-row {
+  flex-shrink: 0;
+}
+body.svc-scroll .service-rows {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 4px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(139,92,246,0.35) transparent;
+}
+/* 細且淡的滾動條（2px、透明軌道）：半透明紫色拇指，hover 才亮一點 */
+body.svc-scroll .service-rows::-webkit-scrollbar {
+  width: 2px;
+}
+body.svc-scroll .service-rows::-webkit-scrollbar-track {
+  background: transparent;
+}
+body.svc-scroll .service-rows::-webkit-scrollbar-thumb {
+  background: rgba(139,92,246,0.35);
+}
+body.svc-scroll .service-rows::-webkit-scrollbar-thumb:hover {
+  background: rgba(167,139,250,0.7);
+}
+
 .svc {
   display: flex;
   flex-wrap: wrap;

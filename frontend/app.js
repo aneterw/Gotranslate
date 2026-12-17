@@ -186,6 +186,9 @@ function computeContentHeight() {
 
 let fitTimer = null;
 let detectTimer = null;
+// 看門狗基準：內容高度真正變化才補算，避免 clamped 後 content>inner 成永久狀態、
+// 每 400ms 轟炸 SetSize（「停止後還在跑、視窗抖動」即此循環）。
+let lastWatchContent = 0;
 
 // 統一的精確調整：任何變動（翻譯、設定勾選、結果展開/收起）都重新計算
 // 「上方固定欄位 + 所有顯示的服務 banner + 其結果欄」並設定視窗高度。
@@ -205,10 +208,49 @@ async function fitWindowHeightExact() {
   if (selectIsActive()) return;
   await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
   const content = computeContentHeight();
-  if (Math.abs(content - window.innerHeight) <= 2) return;
+  const avail = Math.round(screen.availHeight || 0);
+  // clamped = 權威值：Go 端把視窗外框卡到「螢幕可用高度」時回 true，代表內容
+  // 放不進視口、必然溢出。不靠 WebView 可能回 0 的 screen.availHeight。
+  let clamped = false;
   try {
-    await A("FitWindowHeight", content, window.innerHeight);
+    clamped = !!(await A("FitWindowHeight", content, window.innerHeight, avail));
   } catch (e) { /* binding 尚未就緒 */ }
+  // 等視窗 resize 穩定（兩幀），innerHeight 反映 clamp 後的實際視口。
+  await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+  // 需滾動：Go 已卡視窗（clamped），或內容比視口高（未卡住的兜底）。
+  const needScroll = clamped || content > window.innerHeight + 4;
+  document.body.classList.toggle("svc-scroll", needScroll);
+  // 收斂不靠 CSS flex cascade（實測 srH=srScroll → flex 鏈沒生效）。
+  // 改 inline 像素高直接鎖死 serviceRows：盒高 = 視口高 − 上方固定列實量 top − 底 padding，
+  // 內容高過盒高 → overflow-y:auto 必現滾動條。.app 同步鎖視口高，固定列不動。
+  const app = $(".app");
+  const sr = document.getElementById("serviceRows");
+  if (needScroll) {
+    if (app) { app.style.height = window.innerHeight + "px"; app.style.minHeight = "0"; }
+    if (sr) {
+      const top = sr.getBoundingClientRect().top;
+      sr.style.height = Math.max(120, Math.floor(window.innerHeight - top - 8)) + "px";
+      sr.style.overflowY = "auto";
+    }
+  } else {
+    if (app) { app.style.height = ""; app.style.minHeight = ""; }
+    if (sr) { sr.style.height = ""; sr.style.overflowY = ""; }
+  }
+  logFitJs(content, window.innerHeight, needScroll, clamped, document.getElementById("serviceRows"));
+}
+
+let fitJsLogT = 0;
+// [fit-js] 節流日誌（每 2 秒一筆）：needScroll 與 serviceRows 實際
+// clientHeight(srH)/scrollHeight(srScroll)。srScroll>srH 代表元素可捲、滾動條應現。
+function logFitJs(content, inner, needScroll, clamped, sr) {
+  const now = Date.now();
+  if (now - fitJsLogT < 2000) return;
+  fitJsLogT = now;
+  try {
+    A("LogFrontend", "[fit-js] content=" + content + " inner=" + inner +
+      " needScroll=" + needScroll + " clamped=" + clamped +
+      " srH=" + (sr ? sr.clientHeight : "?") + " srScroll=" + (sr ? sr.scrollHeight : "?"));
+  } catch (_) {}
 }
 
 function fitWindowHeight() {
@@ -227,6 +269,10 @@ function startHeightWatch() {
     if ($("#settingPanel").style.display === "flex") return;
     // 下拉清單展開中（select 聚焦）不調視窗，否則視口變動會把原生下拉關閉
     if (selectIsActive()) return;
+    // 卡屏捲動模式：視窗已鎖死、內容溢出是預期狀態（服務列內部滾動），
+    // 不輪詢重算（避免每 400ms 轟炸 SetSize 造成視窗抖動／回彈）。
+    // 內容變化（展開/收結果欄）由 translateNow / toggle 主動觸發 fit，不靠看門狗。
+    if (document.body.classList.contains("svc-scroll")) return;
     const content = computeContentHeight();
     if (Math.abs(content - window.innerHeight) > 2) fitWindowHeightExact();
   }, 400);
@@ -552,7 +598,7 @@ function bindEvents() {
   $("#btnSpeak").addEventListener("click", () => doSpeak());
 
   // 設定面板
-  $("#btnCloseSetting").addEventListener("click", () => $("#settingPanel").style.display = "none");
+  $("#btnCloseSetting").addEventListener("click", closeSettingPanel);
   $("#btnSaveSetting").addEventListener("click", saveSetting);
   $("#btnResetSetting").addEventListener("click", async () => {
     await A("ResetConfig");
@@ -1067,10 +1113,18 @@ async function autoSave() {
   }
 }
 
+// 設定頁關閉：先隱藏，再重算視窗高度 — 關掉服務列後內容變矮，
+// 要把視窗縮回、清掉 svc-scroll 鎖定（inline 高度/class），不留下方空白。
+// 設定頁開啟時 fit 有 guard 不重算（防下拉彈回），故必須在關閉補算一次。
+function closeSettingPanel() {
+  $("#settingPanel").style.display = "none";
+  fitWindowHeightNow();
+}
+
 async function saveSetting() {
   await autoSave();
   toast("設定已儲存");
-  $("#settingPanel").style.display = "none";
+  closeSettingPanel();
 }
 
 // 把後端錯誤訊息縮成一行原因顯示在結果欄：認出 HTTP 狀態碼給中文短名，

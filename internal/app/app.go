@@ -121,9 +121,12 @@ func (a *App) EndScreenShot() {
 }
 
 // FitWindowHeight 依前端量到的內容高度調整視窗高度。
-// contentHeight 是 WebView 客戶區所需高度；innerHeight 是目前客戶區高度。
-// 兩者與目前視窗外框高度相比可反推出標題列／邊框厚度，精確補償。
-func (a *App) FitWindowHeight(contentHeight, innerHeight int) {
+// contentHeight 是 WebView 客戶區所需高度；innerHeight 是目前客戶區高度；
+// availHeight 是「螢幕可用區域」高度（JS 端 screen.availHeight，CSS 邏輯像素、
+// 已扣工作列）——由前端傳入，比 Win32 取顯示器可靠。
+// 視窗高度會卡住 availHeight：內容（含上方固定列）超過時視窗不再長高，
+// 回傳 clamped=true 給前端，讓它把「服務列」改內部滾動（工具列/輸入/語言列固定）。
+func (a *App) FitWindowHeight(contentHeight, innerHeight, availHeight int) bool {
 	_, outerHeight := runtime.WindowGetSize(a.ctx)
 	chrome := outerHeight - innerHeight
 	if chrome <= 0 || chrome > 200 {
@@ -136,11 +139,45 @@ func (a *App) FitWindowHeight(contentHeight, innerHeight int) {
 	if h < 260 {
 		h = 260
 	}
+	// 卡住螢幕可用區域（JS 傳入；取不到時回退 Win32 路徑），避免視窗超出螢幕。
+	// 再收小 50px 緩衝：視窗不貼滿可用區（wa=1100 → 目標 1050），
+	// 服務列區留出明確的內部滾動範圍。
+	maxH := availHeight
+	if maxH <= 0 {
+		maxH = workAreaLogicalHeight()
+	}
+	if maxH > 50 {
+		maxH -= 50
+	}
+	clamped := maxH > 0 && h > maxH
+	if clamped {
+		h = maxH
+	}
+	a.logFitState(contentHeight, innerHeight, maxH, h, clamped, outerHeight)
 	// 已是目標高度（±2px）就不動視窗，避免 min-height 鉗制等情境重複 SetSize
 	if outerHeight == h || outerHeight == h+1 || outerHeight == h-1 {
-		return
+		return clamped
 	}
 	runtime.WindowSetSize(a.ctx, 400, h)
+	return clamped
+}
+
+// fitLogSig / fitLogOuter：[fit] 日誌節流狀態（參數組合變化才印，
+// 避免看門狗每 400ms 轟炸 go.log）。
+var (
+	fitLogSig   int
+	fitLogOuter int
+)
+
+// logFitState 印 [fit] 除錯行：wa=0 即「可用區域」取不到（不卡屏、不捲動）。
+func (a *App) logFitState(content, inner, wa, h int, clamped bool, outer int) {
+	sig := content*100000000 + wa*100000 + h*1000 + inner
+	if sig == fitLogSig && outer == fitLogOuter {
+		return
+	}
+	fitLogSig = sig
+	fitLogOuter = outer
+	log.Printf("[fit] content=%d inner=%d wa=%d target=%d clamped=%v outer=%d", content, inner, wa, h, clamped, outer)
 }
 
 // =====================================================================
