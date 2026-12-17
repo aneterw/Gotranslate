@@ -57,49 +57,6 @@ function waitForWails(cb) {
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => Array.from(document.querySelectorAll(s));
 
-// 語言代碼 → 顯示名稱對照
-const LANG_NAME = {
-	"auto": "自動偵測",
-	"en": "英文",
-	"zh": "中文",
-	"zh-CN": "簡體中文",
-	"zh-TW": "繁體中文",
-	"ja": "日文",
-	"ko": "韓文",
-	"fr": "法文",
-	"de": "德文",
-	"es": "西班牙文",
-	"ru": "俄文",
-	"pt": "葡萄牙文",
-	"it": "義大利文",
-	"ar": "阿拉伯文",
-	"th": "泰文",
-	"vi": "越南文",
-	"id": "印尼文",
-	"ms": "馬來文",
-	"tr": "土耳其文",
-	"pl": "波蘭文",
-	"nl": "荷蘭文",
-	"sv": "瑞典文",
-	"cs": "捷克文",
-	"da": "丹麥文",
-	"fi": "芬蘭文",
-	"he": "希伯來文",
-	"hi": "印地文",
-	"hu": "匈牙利文",
-	"no": "挪威文",
-	"ro": "羅馬尼亞文",
-	"sk": "斯洛伐克文",
-	"uk": "烏克蘭文",
-	"bg": "保加利亞文",
-	"hr": "克羅埃西亞文",
-	"sr": "塞爾維亞文",
-	"sl": "斯洛文尼亞文",
-	"et": "愛沙尼亞文",
-	"lv": "拉脫維亞文",
-	"lt": "立陶宛文",
-};
-
 // Wails 以 JSON tag（snake_case）回傳 Go struct，前端統一轉成 PascalCase 欄位，
 // 否則 cfg.AutoTranslate / cfg.Services 等永遠是 undefined，表單會空白並被空值覆蓋。
 function normalizeCfg(c) {
@@ -300,7 +257,7 @@ async function init() {
   } catch (e) {
     // 執行期中斷（ReferenceError 等）直接寫 go.log，否則按鈕全癱時無從查起
     try { A("LogFrontend", "init failed: " + ((e && e.stack) || e)); } catch (_) {}
-    toast("啟動中斷: " + ((e && e.message) || e));
+    toast(T("bootFail", {e: (e && e.message) || e}));
   }
 }
 
@@ -313,7 +270,7 @@ async function initInner() {
     const cfg = await getConfig();
     state.cfg = cfg || {};
   } catch (e) {
-    toast("設定讀取失敗: " + e.message);
+    toast(T("cfgLoadFail", {e: e.message}));
     state.cfg = state.cfg || {};
   }
   applyCfg(state.cfg);
@@ -342,12 +299,24 @@ function boot() {
   setTimeout(boot, 80);
 }
 
+// 介面語言：cfg.Language 決定 UI 字串語言（zh-TW/zh-CN/en/ja）。
+// 切換時 i18nSetLang 重填 data-i18n 元素並更新 <html lang>。
+function applyUiLanguage() {
+  const lang = (state.cfg && state.cfg.Language) || "zh-TW";
+  $("#cfgUiLanguage").value = I18N[lang] ? lang : "zh-TW";
+  i18nSetLang($("#cfgUiLanguage").value);
+}
+
 function applyCfg(cfg) {
   cfg = cfg || {};
   state.cfg = cfg;
   // 舊設定檔若沒有此欄位，預設開啟自動翻譯
   state.autoTranslate = cfg.AutoTranslate !== false;
   cfg.AutoTranslate = state.autoTranslate;
+  // UI 語言先套用（影響全介面文字），之後再填表單
+  applyUiLanguage();
+  // 語言列預設：來源 auto、目標跟介面語言（選項已於 applyI18n 填好）
+  syncLangDefaults();
   $("#btnAuto").classList.toggle("active", state.autoTranslate);
   $("#btnTop").classList.toggle("active", cfg.AlwaysOnTop);
   $("#btnClip").classList.toggle("active", state.clipWatch);
@@ -449,7 +418,7 @@ async function listEdgeVoices() {
   if (!sel) return;
   if (btn) {
     btn.disabled = true;
-    btn.textContent = "列語音中…";
+    btn.textContent = T("listVoicesBusy");
   }
   const lang = $("#targetLang").value || "zh-Hant";
   let opts = [];
@@ -457,7 +426,7 @@ async function listEdgeVoices() {
     opts = await A("TTSVoiceOptions", lang);
   } catch (e) { /* 列語音失敗不阻斷 */ }
   const saved = (state.cfg && state.cfg.TTS && state.cfg.TTS.EdgeVoice) || "";
-  sel.innerHTML = '<option value="">（自動選擇）</option>';
+  sel.innerHTML = '<option value="">' + T("autoPick") + '</option>';
   (opts || []).forEach(v => {
     const o = document.createElement("option");
     o.value = v.id; o.textContent = v.label;
@@ -473,7 +442,7 @@ async function listEdgeVoices() {
   }
   if (btn) {
     btn.disabled = false;
-    btn.textContent = "列語音";
+    btn.textContent = T("listVoices");
   }
 }
 
@@ -500,7 +469,7 @@ function bindEvents() {
         $("#sourceText").value = text;
         onSourceChange();
       }
-    } catch (e) { toast("讀取剪貼板失敗: " + e.message); }
+    } catch (e) { toast(T("clipReadFail", {e: e.message})); }
   });
 
   // 切换翻譯模式時，同時開啟自動翻譯並同步状态/設定面板勾選
@@ -513,7 +482,7 @@ function bindEvents() {
   $("#btnAuto").addEventListener("click", async () => {
     state.service = "auto";
     $("#btnAuto").classList.add("active");
-    $("#serviceLabel").textContent = "自動";
+    $("#serviceLabel").textContent = svcDisplayName("auto");
     enableAutoTranslate();
     const cfg = await getConfig();
     cfg.AutoTranslate = true;
@@ -530,7 +499,7 @@ function bindEvents() {
       $("#sourceText").value = t;
       onSourceChange();
     } else {
-      toast("請先用滑鼠選取畫面上的文字");
+      toast(T("selectTextFirst"));
     }
   });
 
@@ -549,7 +518,7 @@ function bindEvents() {
       openShotSelect(shot);
     } catch (e) {
       shotActive = false;
-      toast("截圖失敗: " + ((e && e.message) || String(e)));
+      toast(T("shotFail", {e: (e && e.message) || String(e)}));
     }
   });
 
@@ -576,11 +545,11 @@ function bindEvents() {
   // 清空全部歷史
   $("#btnClearAllHistory").addEventListener("click", async () => {
     const n = state.hist ? state.hist.length : 0;
-    if (!n) { toast("沒有歷史可清"); return; }
+    if (!n) { toast(T("noHistToClear")); return; }
     await A("ClearHistory");
     state.hist = [];
     renderHistory(state.hist);
-    toast("已清空 " + n + " 筆歷史");
+    toast(T("clearedHist", {n: n}));
   });
 
   // 服務快速選取
@@ -620,7 +589,7 @@ function bindEvents() {
   $("#btnSaveSetting").addEventListener("click", saveSetting);
   $("#btnResetSetting").addEventListener("click", async () => {
     await A("ResetConfig");
-    toast("已重設為預設");
+    toast(T("resetDone"));
     const cfg = await getConfig();
     state.cfg = cfg;
     applyCfg(cfg);
@@ -632,14 +601,14 @@ function bindEvents() {
       const cfg = await getConfig();
       state.cfg = cfg;
       applyCfg(cfg);
-      toast("已還原上一份設定");
+      toast(T("restoreDone"));
     } catch (e) {
-      toast("還原失敗: " + e.message);
+      toast(T("restoreFail", {e: e.message}));
     }
   });
   $("#btnClearHistory").addEventListener("click", async () => {
     await A("ClearHistory");
-    toast("歷史已清除");
+    toast(T("histCleared"));
   });
 
   // 服務列點擊 → 展開詳情
@@ -671,7 +640,7 @@ function bindEvents() {
       try {
         await A("SetClipboardText", text);
       } catch (err) {
-        toast("複製失敗: " + ((err && err.message) || err));
+        toast(T("copyFail", {e: (err && err.message) || err}));
       }
     }
   });
@@ -679,7 +648,7 @@ function bindEvents() {
   // Ollama 模型下拉（服務列）
   A("ListOllamaModels").then(models => {
     const sel = $("#ollamaModel");
-    sel.innerHTML = "<option value=''>（選模型）</option>";
+    sel.innerHTML = "<option value=''>" + T("pickModel") + "</option>";
     (models || []).forEach(m => {
       const o = document.createElement("option");
       o.value = m; o.textContent = m;
@@ -702,22 +671,22 @@ function bindEvents() {
     const btn = $("#btnListAiModels");
     const sel = $("#cfgLlmModelPick");
     btn.disabled = true;
-    btn.textContent = "搜尋中…";
+    btn.textContent = T("searching");
     try {
       const models = await A("ListAIModels", $("#cfgLlmBase").value, $("#cfgLlmKey").value);
-      sel.innerHTML = '<option value="">（選擇模型）</option>';
+      sel.innerHTML = '<option value="">' + T("modelPickPh") + '</option>';
       (models || []).forEach(m => {
         const o = document.createElement("option");
         o.value = m; o.textContent = m;
         sel.appendChild(o);
       });
       sel.style.display = models && models.length ? "block" : "none";
-      toast(models && models.length ? `找到 ${models.length} 個模型` : "未找到模型，請檢查 Base URL 與 Key");
+      toast(models && models.length ? T("foundModels", {n: models.length}) : T("noModels"));
     } catch (e) {
-      toast("搜尋失敗: " + ((e && e.message) || e || "未知錯誤"));
+      toast(T("searchFail", {e: (e && e.message) || e || T("errUnknown")}));
     } finally {
       btn.disabled = false;
-      btn.textContent = "搜尋模型";
+      btn.textContent = T("modelSearch");
     }
   });
   $("#cfgLlmModelPick").addEventListener("change", (e) => {
@@ -729,22 +698,22 @@ function bindEvents() {
     const btn = $("#btnListOllamaModels");
     const sel = $("#cfgOllamaModelPick");
     btn.disabled = true;
-    btn.textContent = "搜尋中…";
+    btn.textContent = T("searching");
     try {
       const models = await A("ListOllamaModelsFor", $("#cfgOllamaBase").value);
-      sel.innerHTML = '<option value="">（選擇模型）</option>';
+      sel.innerHTML = '<option value="">' + T("modelPickPh") + '</option>';
       (models || []).forEach(m => {
         const o = document.createElement("option");
         o.value = m; o.textContent = m;
         sel.appendChild(o);
       });
       sel.style.display = models && models.length ? "block" : "none";
-      toast(models && models.length ? `找到 ${models.length} 個在地模型` : "未找到模型，請確認 Ollama 已啟動");
+      toast(models && models.length ? T("foundLocalModels", {n: models.length}) : T("noLocalModels"));
     } catch (e) {
-      toast("搜尋失敗: " + ((e && e.message) || e || "未知錯誤"));
+      toast(T("searchFail", {e: (e && e.message) || e || T("errUnknown")}));
     } finally {
       btn.disabled = false;
-      btn.textContent = "搜尋模型";
+      btn.textContent = T("modelSearch");
     }
   });
   $("#cfgOllamaModelPick").addEventListener("change", (e) => {
@@ -757,14 +726,14 @@ function bindEvents() {
     const st = $("#rapidStatus");
     const say = (m) => { if (st) st.textContent = m; };
     btn.disabled = true;
-    say("下載中…");
+    say(T("dling"));
     try {
       await A("RapidOCRDownload");
-      say("已完成");
-      toast("RapidOCR 引擎與模型下載完成");
+      say(T("done"));
+      toast(T("rapidOk"));
     } catch (e) {
-      say("下載失敗");
-      toast("RapidOCR 下載失敗: " + ((e && e.message) || e));
+      say(T("dlFailed"));
+      toast(T("rapidFail", {e: (e && e.message) || e}));
     } finally {
       btn.disabled = false;
     }
@@ -772,7 +741,7 @@ function bindEvents() {
   // 開設定頁時顯示 RapidOCR 狀態
   A("RapidAvailable").then((ok) => {
     const st = $("#rapidStatus");
-    if (st) st.textContent = ok ? "已安裝" : "未下載";
+    if (st) { st.dataset.i18nStatus = ok ? "installed" : "notDownloaded"; st.textContent = T(st.dataset.i18nStatus); }
   }).catch(() => {});
 
   // 設定頁：列出 SAPI 朗讀角色（含 online 與在地自然語音）並選擇
@@ -829,22 +798,22 @@ function bindEvents() {
     const btn = $("#btnListFonts");
     const sel = $("#cfgFontFamily");
     btn.disabled = true;
-    btn.textContent = "載入中…";
+    btn.textContent = T("listFontsBusy");
     try {
       const fonts = await A("ListFonts");
-      sel.innerHTML = '<option value="">（系統預設）</option>';
+      sel.innerHTML = '<option value="">' + T("sysDefault") + '</option>';
       (fonts || []).forEach(f => {
         const o = document.createElement("option");
         o.value = f; o.textContent = f;
         sel.appendChild(o);
       });
       sel.style.display = fonts && fonts.length ? "block" : "none";
-      toast(fonts && fonts.length ? `找到 ${fonts.length} 種字型` : "未找到字型");
+      toast(fonts && fonts.length ? T("foundFonts", {n: fonts.length}) : T("noFonts"));
     } catch (e) {
-      toast("載入失敗: " + ((e && e.message) || e || "未知錯誤"));
+      toast(T("listFontsFail", {e: (e && e.message) || e || T("errUnknown")}));
     } finally {
       btn.disabled = false;
-      btn.textContent = "列字型";
+      btn.textContent = T("listFonts");
     }
   });
   $("#cfgFontFamily").addEventListener("change", (e) => {
@@ -932,7 +901,7 @@ function bindCloseConfirm() {
   const pick = (action) => {
     const remember = $("#closeRemember").checked;
     $("#closeConfirm").style.display = "none";
-    A("CloseDecision", action, remember).catch((e) => toast("關閉動作失敗: " + ((e && e.message) || e)));
+    A("CloseDecision", action, remember).catch((e) => toast(T("closeActFail", {e: (e && e.message) || e})));
   };
   $("#closeOptExit").addEventListener("click", () => pick("exit"));
   $("#closeOptTray").addEventListener("click", () => pick("tray"));
@@ -976,7 +945,7 @@ async function listTtsVoices(selector) {
   if (!sel) return;
   if (btn) {
     btn.disabled = true;
-    btn.textContent = "列語音中…";
+    btn.textContent = T("listVoicesBusy");
   }
   let voices = [];
   try {
@@ -991,10 +960,10 @@ async function listTtsVoices(selector) {
     "#cfgTtsVoiceJa": "VoiceJa",
   };
   const saved = state.cfg && state.cfg.TTS && state.cfg.TTS[voiceKeyMap[selector] || "Voice"];
-  sel.innerHTML = '<option value="">（自動選擇）</option>';
+  sel.innerHTML = '<option value="">' + T("autoPick") + '</option>';
   if (selector === "#cfgTtsVoice") {
     // 主語音選單保留 auto 選項
-    sel.innerHTML = '<option value="auto">（系統預設）</option>';
+    sel.innerHTML = '<option value="auto">' + T("sysDefault") + '</option>';
   }
   (voices || []).forEach(v => {
     const o = document.createElement("option");
@@ -1014,7 +983,7 @@ async function listTtsVoices(selector) {
   }
   if (btn) {
     btn.disabled = false;
-    btn.textContent = "列語音";
+    btn.textContent = T("listVoices");
   }
 }
 
@@ -1023,10 +992,10 @@ function collectCfgFromForm() {
   // 若一起序列化，Go 反序列化時大小寫欄位互相覆蓋，會讓 URL/Key 遺失。
   const base = state.cfg || {};
   const cfg = {
-    Language: base.Language || "zh-TW",
+    Language: $("#cfgUiLanguage").value || base.Language || "zh-TW",
     AutoTranslate: base.AutoTranslate,
-    SourceLang: base.SourceLang,
-    TargetLang: base.TargetLang,
+    SourceLang: $("#sourceLang").value || base.SourceLang || "auto",
+    TargetLang: $("#targetLang").value || base.TargetLang || "zh-Hant",
     AlwaysOnTop: base.AlwaysOnTop,
     FontFamily: base.FontFamily || "",
     HistoryLimit: base.HistoryLimit || 200,
@@ -1107,6 +1076,7 @@ function bindAutoSave() {
     "cfgLlmBase", "cfgLlmKey", "cfgLlmModel", "cfgOcrEngine",
     "cfgRunAtStartup", "cfgStartupMode", "cfgHotkeyMain", "cfgHotkeyShot",
     "cfgTtsEngine", "cfgTtsVoiceMode", "cfgTtsVoice", "cfgTtsVoiceZh", "cfgTtsVoiceEn", "cfgTtsVoiceJa", "cfgTtsEdgeVoice", "cfgTtsPlayer", "cfgTtsSpeed",
+    "cfgUiLanguage",
   ];
   ids.forEach(id => {
     const el = document.getElementById(id);
@@ -1118,6 +1088,12 @@ function bindAutoSave() {
   $("#cfgTop").addEventListener("change", (e) => {
     A("SetAlwaysOnTop", e.target.checked).catch(() => {});
     $("#btnTop").classList.toggle("active", e.target.checked);
+  });
+  // 介面語言：選單一變立即套用全介面（再存檔由 autoSave 處理）
+  $("#cfgUiLanguage").addEventListener("change", (e) => {
+    i18nSetLang(e.target.value);
+    syncLangDefaults();
+    fitWindowHeight();
   });
 }
 
@@ -1178,11 +1154,11 @@ async function autoSave() {
     const saved = await getConfig();
     if ((cfg.LLM.APIKey || "") !== (saved.LLM.APIKey || "") ||
         (cfg.LLM.BaseURL || "") !== (saved.LLM.BaseURL || "")) {
-      toast("警告：AI URL/Key 寫入失敗，請再按一次儲存");
+      toast(T("aiSaveWarn"));
     }
     A("StartClipboardWatch", state.clipWatch).catch(() => {});
   } catch (e) {
-    toast("設定儲存失敗: " + e.message);
+    toast(T("saveFail", {e: e.message}));
   }
 }
 
@@ -1196,7 +1172,7 @@ function closeSettingPanel() {
 
 async function saveSetting() {
   await autoSave();
-  toast("設定已儲存");
+  toast(T("saved"));
   closeSettingPanel();
 }
 
@@ -1205,18 +1181,18 @@ async function saveSetting() {
 function shortErr(msg) {
   const m = String(msg || "").match(/(回傳|HTTP)\s*(\d{3})/i);
   const code = m ? m[2] : "";
-  if (code === "400") return "400 參數/格式錯誤";
-  if (code === "401") return "401 金鑰未授權";
-  if (code === "403") return "403 金鑰無權限";
-  if (code === "404") return "404 端點/區域錯誤";
-  if (code === "429") return "429 被限流（太頻繁）";
-  if (code >= "500" && code <= "599") return code + " 服務端錯誤";
+  if (code === "400") return T("err400");
+  if (code === "401") return T("err401");
+  if (code === "403") return T("err403");
+  if (code === "404") return T("err404");
+  if (code === "429") return T("err429");
+  if (code >= "500" && code <= "599") return T("err5xx", {code: code});
   if (code) return "HTTP " + code;
-  const s = String(msg || "未知錯誤").replace(/\s+/g, " ").trim();
-  if (/超時|timeout|deadline/i.test(s)) return "逾時（網路慢或服務卡住）";
-  if (/連線|dial|connect|network|no such host/i.test(s)) return "網路連線失敗";
-  if (/JSON/i.test(s)) return "服務回應格式異常";
-  return s ? (s.length > 60 ? s.slice(0, 60) + "…" : s) : "未知錯誤";
+  const s = String(msg || T("errUnknown")).replace(/\s+/g, " ").trim();
+  if (/超時|timeout|deadline/i.test(s)) return T("errTimeout");
+  if (/連線|dial|connect|network|no such host/i.test(s)) return T("errNet");
+  if (/JSON/i.test(s)) return T("errJson");
+  return s ? (s.length > 60 ? s.slice(0, 60) + "…" : s) : T("errUnknown");
 }
 
 async function detectSourceLang(text) {
@@ -1225,7 +1201,7 @@ async function detectSourceLang(text) {
   const code = await A("DetectLang", text);
   if (code) {
     const btn = $("#btnDetect");
-    btn.textContent = LANG_NAME[code] || code;
+    btn.textContent = i18nLangName(code);
     btn.dataset.detected = "true";
     btn.disabled = true;
     btn.classList.add("detecting");
@@ -1234,7 +1210,7 @@ async function detectSourceLang(text) {
 
 function resetDetectButton() {
   const btn = $("#btnDetect");
-  btn.textContent = "偵測語言";
+  btn.innerHTML = "<span>" + T("detect") + "</span>";
   btn.dataset.detected = "false";
   btn.disabled = false;
   btn.classList.remove("detecting");
@@ -1276,9 +1252,9 @@ function isWord(s) {
 function wordCardHtml(c) {
   const phon = [];
   if (c.ph_uk) phon.push('<span class="ph-tag">uk</span>/' + esc(c.ph_uk) + '/' +
-    (c.ph_uk_url ? '<span class="ph-play" data-src="' + esc(c.ph_uk_url) + '" title="播放英音">🔊</span>' : ""));
+    (c.ph_uk_url ? '<span class="ph-play" data-src="' + esc(c.ph_uk_url) + '" title="' + T('playUk') + '">🔊</span>' : ""));
   if (c.ph_us) phon.push('<span class="ph-tag">us</span>/' + esc(c.ph_us) + '/' +
-    (c.ph_us_url ? '<span class="ph-play" data-src="' + esc(c.ph_us_url) + '" title="播放美音">🔊</span>' : ""));
+    (c.ph_us_url ? '<span class="ph-play" data-src="' + esc(c.ph_us_url) + '" title="' + T('playUs') + '">🔊</span>' : ""));
   let h = '<div class="wcard">';
   h += '<div class="wcard-word">' + esc(c.word) + "</div>";
   if (phon.length) h += '<div class="wcard-phon">' + phon.join(" &nbsp; ") + "</div>";
@@ -1287,11 +1263,11 @@ function wordCardHtml(c) {
       esc((p.means || []).join("；")) + "</div>";
   });
   const ex = [];
-  if (c.plural) ex.push("複數：" + c.plural);
-  if (c.past) ex.push("過去式：" + c.past);
-  if (c.past_part) ex.push("過去分詞：" + c.past_part);
-  if (c.ing) ex.push("現在分詞：" + c.ing);
-  if (c.third) ex.push("第三人稱單數：" + c.third);
+  if (c.plural) ex.push(T("wcardPlural") + c.plural);
+  if (c.past) ex.push(T("wcardPast") + c.past);
+  if (c.past_part) ex.push(T("wcardPastPart") + c.past_part);
+  if (c.ing) ex.push(T("wcardIng") + c.ing);
+  if (c.third) ex.push(T("wcardThird") + c.third);
   if (ex.length) h += '<div class="wcard-ex">' + ex.map(e => "<b>" + esc(e) + "</b>").join(" &nbsp; ") + "</div>";
   (c.abbrs || []).forEach(p => {
     h += '<div class="wcard-abbr"><span class="wcard-part">' + esc(p.part) + "</span>" +
@@ -1333,7 +1309,7 @@ async function translateNow() {
           detail.style.display = "block";
           const textEl = detail.querySelector(".detail-text");
           if (textEl) {
-            textEl.textContent = r.ok ? r.text : "未能翻譯" + (r.error ? "（" + shortErr(r.error) + "）" : "");
+            textEl.textContent = r.ok ? r.text : (r.error ? T("noTranslatableErr", {e: shortErr(r.error)}) : T("noTranslatable"));
             textEl.classList.toggle("error-text", !r.ok || !r.text);
             // 金山詞霸：來源 auto + 單詞輸入 → 顯示單詞卡片（發音/釋義/變位）；
             // 手動選了來源語言則維持一般翻譯結果。卡片抓取失敗就照舊顯示文字。
@@ -1361,7 +1337,7 @@ async function translateNow() {
           detail.style.display = "block";
           const textEl = detail.querySelector(".detail-text");
           if (textEl) {
-            textEl.textContent = "未能翻譯（無結果）";
+            textEl.textContent = T("noResult");
             textEl.classList.add("error-text");
           }
         }
@@ -1374,7 +1350,7 @@ async function translateNow() {
         detail.style.display = "block";
         const textEl = detail.querySelector(".detail-text");
         if (textEl) {
-          textEl.textContent = "翻譯失敗：" + shortErr(e.message || String(e));
+          textEl.textContent = T("transFail", {e: shortErr(e.message || String(e))});
           textEl.classList.add("error-text");
         }
       }
@@ -1402,7 +1378,7 @@ function renderResults(results) {
       const textEl = detail.querySelector(".detail-text");
       if (textEl) {
         // 服務無法翻譯時顯示簡短原因（shortErr 會把狀態碼轉成中文短名，不印長 HTML）
-        textEl.textContent = ok ? r.text : "未能翻譯" + (r.error ? "（" + shortErr(r.error) + "）" : "");
+        textEl.textContent = ok ? r.text : (r.error ? T("noTranslatableErr", {e: shortErr(r.error)}) : T("noTranslatable"));
         textEl.classList.toggle("error-text", !ok);
       }
       // 僅在成功且內容非空時開放朗讀／複製
@@ -1414,13 +1390,42 @@ function renderResults(results) {
   fitWindowHeightExact();
 }
 
+// 服務顯示名（多語言）：svcDisplayName(code) 回目前語言的服務名稱。
+const SVC_LABEL_KEY = {
+  auto: "auto", google: "svcGoogle", caiyun: "svcCaiyun", kingsoft: "svcKingsoft",
+  msedge: "svcMsedge", yandex: "svcYandex", microsoft: "svcMicrosoft",
+  deepl: "svcDeepl", ollama: "svcOllama", ai: "svcAi",
+};
+function svcDisplayName(code) {
+  const key = SVC_LABEL_KEY[code] || code;
+  return T(key);
+}
+
+// i18n.js 的 applyI18n 用此函式重填「服務快速選取」標籤：
+// 回目前選定服務的顯示名（state.service 未初始化前用 auto）。
+window._serviceLabelMap = function () {
+  return svcDisplayName(state.service || "auto");
+};
+
+// 語言預設：來源語言一律預設 auto（自動識別），目標語言跟介面語言走。
+// 啟動回填與介面語言切換時都套用（切介面語言＝想用該語言看結果，目標語同步跟）。
+const UI_LANG_TARGET = { "zh-TW": "zh-Hant", "zh-CN": "zh-Hans", "en": "en", "ja": "ja" };
+function syncLangDefaults() {
+  const t = UI_LANG_TARGET[i18nLang()] || "zh-Hant";
+  const s = $("#sourceLang");
+  const g = $("#targetLang");
+  if (s && s.querySelector('option[value="auto"]')) s.value = "auto";
+  if (g && g.querySelector('option[value="' + t + '"]')) g.value = t;
+  if (state.cfg) { state.cfg.SourceLang = "auto"; state.cfg.TargetLang = t; }
+}
+
 function cycleService() {
   const order = ["auto", "google", "caiyun", "kingsoft", "msedge", "yandex", "microsoft", "deepl", "ollama", "ai"];
-  const labels = ["自動", "Google", "彩雲", "金山", "微軟內建", "Yandex", "微軟", "DeepL", "Ollama", "AI"];
+  
   const i = order.indexOf(state.service);
   const n = (i + 1) % order.length;
   state.service = order[n];
-  $("#serviceLabel").textContent = labels[n];
+  $("#serviceLabel").textContent = svcDisplayName(order[n]);
   onSourceChange();
 }
 
@@ -1432,7 +1437,7 @@ function renderHistory(list) {
   box.innerHTML = "";
   $("#histCount").textContent = list.length;
   if (!list.length) {
-    box.innerHTML = '<div style="color:var(--text-dim);text-align:center;padding:20px">沒有歷史</div>';
+    box.innerHTML = '<div style="color:var(--text-dim);text-align:center;padding:20px">' + T("noHist") + '</div>';
     return;
   }
   list.forEach(h => {
@@ -1442,7 +1447,7 @@ function renderHistory(list) {
       <div class="hist-src"></div>
       <div class="hist-tgt"></div>
       <div class="hist-meta"></div>
-      <button class="hist-del" title="刪除">×</button>
+      <button class="hist-del" title="${T("histDelete")}">×</button>
     `;
     div.querySelector(".hist-src").textContent = h.source;
     div.querySelector(".hist-tgt").textContent = h.target;
@@ -1483,13 +1488,13 @@ async function onOcrFile(e) {
       if (text) {
         $("#sourceText").value = text;
         onSourceChange();
-        toast("已識別圖片文字");
+        toast(T("imgOcrOk"));
       } else {
-        toast("未偵測到文字");
+        toast(T("noText"));
       }
     } catch (err) {
       // Wails binding 回的錯誤是字串，不是 Error 物件；err.message 會 undefined
-      toast("OCR 失敗: " + ((err && err.message) || String(err)));
+      toast(T("ocrFail", {e: (err && err.message) || String(err)}));
     }
   };
   reader.readAsDataURL(file);
@@ -1553,8 +1558,8 @@ async function speakText(text, lang) {
     try {
       await A("SapiSpeak", text, voice, cfg.TTS.Speed);
     } catch (e) {
-      const msg = (e && (e.message || e.toString())) || "未知錯誤";
-      toast("朗讀失敗: " + msg);
+      const msg = (e && (e.message || e.toString())) || T("errUnknown");
+      toast(T("ttsFail", {e: msg}));
     }
   } else {
     // Edge TTS：依播放器設定分路
@@ -1571,7 +1576,7 @@ async function speakText(text, lang) {
           playSegment(seg);
         } catch (e) {
           if (synthGen !== gen) return;
-          toast("朗讀失敗: " + e.message);
+          toast(T("ttsFail", {e: e.message}));
           break;
         }
         await new Promise(r => setTimeout(r, 150));
@@ -1584,7 +1589,7 @@ async function speakText(text, lang) {
         if (synthGen !== gen) return; // 過期（已停／重按），不啟動外部播放
         await A("EdgePlayExternal", seg.audio_base64, player);
       } catch (e) {
-        if (synthGen === gen) toast("朗讀失敗: " + ((e && e.message) || e));
+        if (synthGen === gen) toast(T("ttsFail", {e: (e && e.message) || e}));
       }
     }
   }
@@ -1611,8 +1616,8 @@ async function stopSpeaking() {
 function setSpeakActive(on) {
   // 同步工具列「朗讀」鍵與各結果欄朗讀鍵的視覺狀態
   $("#btnSpeak").classList.toggle("speaking", on);
-  $("#btnSpeakLabel").textContent = on ? "停止" : "朗讀";
-  $("#btnSpeak").title = on ? "停止朗讀" : "朗讀";
+  $("#btnSpeakLabel").textContent = on ? T("stop") : T("speak");
+  $("#btnSpeak").title = on ? T("stopSpeak") : T("speak");
   document.querySelectorAll(".detail-speak").forEach(b => b.classList.toggle("speaking", on));
 }
 
@@ -1647,7 +1652,7 @@ function openShotSelect(shot) {
   rect.style.cssText = "position:absolute;display:none;border:2px solid #4f8cff;box-shadow:0 0 0 99999px rgba(0,0,0,.45);pointer-events:none;";
   ov.appendChild(rect);
   const tip = document.createElement("div");
-  tip.textContent = "拖曳選取文字區域，放開即辨識；Esc 取消";
+  tip.textContent = T("shotTip");
   tip.style.cssText = "position:absolute;top:8px;left:50%;transform:translateX(-50%);background:rgba(0,0,0,.65);color:#fff;padding:6px 14px;border-radius:8px;font-size:13px;";
   ov.appendChild(tip);
   document.body.appendChild(ov);
@@ -1678,7 +1683,7 @@ function openShotSelect(shot) {
     ov.remove();
     shotActive = false;
   }
-  const onKey = (e) => { if (e.key === "Escape") { cancel(); toast("已取消截圖"); } };
+  const onKey = (e) => { if (e.key === "Escape") { cancel(); toast(T("shotCanceled")); } };
   document.addEventListener("keydown", onKey, true);
 
   ov.addEventListener("mousedown", (e) => {
@@ -1709,7 +1714,7 @@ function openShotSelect(shot) {
     const sx = Math.min(x0, x1) / scale, sy = Math.min(y0, y1) / scale;
     const sw = Math.abs(x1 - x0) / scale, sh = Math.abs(y1 - y0) / scale;
     cancel(); // 先還原視窗再 OCR（避免停留在全屏）
-    if (sw < 8 || sh < 8) { toast("選取範圍太小"); return; }
+    if (sw < 8 || sh < 8) { toast(T("selTooSmall")); return; }
     const c = document.createElement("canvas");
     c.width = Math.max(1, Math.round(sw));
     c.height = Math.max(1, Math.round(sh));
@@ -1719,11 +1724,11 @@ function openShotSelect(shot) {
       if (text) {
         $("#sourceText").value = text;
         onSourceChange();
-        toast("已識別截圖文字");
+        toast(T("shotOk"));
       } else {
-        toast("未偵測到文字");
+        toast(T("noText"));
       }
-    }).catch(err => toast("OCR 失敗: " + ((err && err.message) || String(err))));
+    }).catch(err => toast(T("ocrFail", {e: (err && err.message) || String(err)})));
   });
 }
 

@@ -9,9 +9,34 @@ import (
 	_ "embed"
 	"log"
 
+	"gotranslate/internal/config"
+
 	"github.com/energye/systray"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
+
+// trayLabels 是托盤選單的多語言文字（依 config.Language）。
+type trayLabels struct {
+	Open, OpenTip, Shot, ShotTip, Hide, HideTip, Exit, ExitTip string
+}
+
+// trayTexts 依 UI 語言回傳托盤選單文字（zh-TW 預設／zh-CN／en／ja）。
+func trayTexts() trayLabels {
+	lang := "zh-TW"
+	if cfg, err := config.Load(); err == nil && cfg.Language != "" {
+		lang = cfg.Language
+	}
+	switch lang {
+	case "zh-CN":
+		return trayLabels{"打开", "显示主界面", "截图 OCR 翻译", "内建截图选区 → OCR → 填入输入框", "隐藏", "隐藏主界面（保留托盘）", "退出", "退出程序"}
+	case "en":
+		return trayLabels{"Open", "Show main window", "Screenshot OCR", "Built-in screenshot → OCR → fill input", "Hide", "Hide main window (keep tray)", "Quit", "Quit program"}
+	case "ja":
+		return trayLabels{"開く", "メイン画面を表示", "スクショ OCR 翻訳", "内蔵スクショ選区 → OCR → 入力欄に記入", "隠す", "メイン画面を隠す（トレイ保持）", "終了", "プログラムを終了"}
+	default:
+		return trayLabels{"開啟", "顯示主視窗", "截圖 OCR 翻譯", "內建截圖選區 → OCR → 填入輸入框", "隱藏", "隱藏主視窗（保留托盤）", "退出", "退出程式"}
+	}
+}
 
 //go:embed menuicons/open.ico
 var menuIconOpen []byte
@@ -37,25 +62,26 @@ func (a *App) StopTray() {
 	systray.Quit()
 }
 
-// trayOnReady 是 systray 就緒回調：設圖示、掛左鍵、建選單（開啟／截圖 OCR 翻譯／隱藏／退出）。
+// trayOnReady 是 systray 就緒回調：設圖示、掛左鍵、建選單（依 UI 語言）。
 func (a *App) trayOnReady() {
 	systray.SetIcon(a.trayIconBytes)
 	systray.SetOnClick(func(_ systray.IMenu) {
 		a.trayShowMain()
 	})
-	mOpen := systray.AddMenuItem("開啟", "顯示主視窗")
+	t := trayTexts()
+	mOpen := systray.AddMenuItem(t.Open, t.OpenTip)
 	mOpen.Click(func() {
 		a.trayShowMain()
 	})
 	mOpen.SetIcon(menuIconOpen)
 
-	mShot := systray.AddMenuItem("截圖 OCR 翻譯", "內建截圖選區 → OCR → 填入輸入框")
+	mShot := systray.AddMenuItem(t.Shot, t.ShotTip)
 	mShot.Click(func() {
 		a.trayScreenshot()
 	})
 	mShot.SetIcon(menuIconScreenshot)
 
-	mHide := systray.AddMenuItem("隱藏", "隱藏主視窗（保留托盤）")
+	mHide := systray.AddMenuItem(t.Hide, t.HideTip)
 	mHide.Click(func() {
 		if a.ctx != nil {
 			runtime.WindowHide(a.ctx)
@@ -66,7 +92,7 @@ func (a *App) trayOnReady() {
 
 	systray.AddSeparator()
 
-	mExit := systray.AddMenuItem("退出", "退出程式")
+	mExit := systray.AddMenuItem(t.Exit, t.ExitTip)
 	mExit.Click(func() {
 		log.Printf("[tray] 選單 → 退出")
 		if a.ctx != nil {

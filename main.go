@@ -20,6 +20,7 @@ import (
 
 //go:embed frontend/index.html
 //go:embed frontend/app.js
+//go:embed frontend/i18n.js
 //go:embed frontend/style.css
 var frontend embed.FS
 
