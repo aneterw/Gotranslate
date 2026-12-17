@@ -129,10 +129,16 @@ func (a *App) FitWindowHeight(contentHeight, innerHeight int) {
 	if chrome <= 0 || chrome > 200 {
 		chrome = 40 // 備援：一般 Windows 標題列約 31~40px
 	}
-	// +12px 安全餘量：WindowGetSize 與 WebView 客戶區的邊框計算可能有幾像素誤差
-	h := contentHeight + chrome + 12
+	// chrome 由目前視窗外框 − WebView 客戶區反推，精確補償標題列／邊框。
+	// 不再加餘量：過去 +12px 使 steady state 客戶區永遠比內容高 12px，
+	// 看門狗每 400ms 都判定「不合」→ 無限 WindowSetSize → 底邊白線閃爍。
+	h := contentHeight + chrome
 	if h < 260 {
 		h = 260
+	}
+	// 已是目標高度（±2px）就不動視窗，避免 min-height 鉗制等情境重複 SetSize
+	if outerHeight == h || outerHeight == h+1 || outerHeight == h-1 {
+		return
 	}
 	runtime.WindowSetSize(a.ctx, 400, h)
 }
@@ -196,7 +202,9 @@ type Service struct {
 
 // Translate 用指定服務翻譯。service 為 "auto" 時走 Google + 彩雲並行。
 // 若 service 為 ""，則回傳目前「勾選顯示」的全部服務結果（多引擎並排）。
-func (a *App) Translate(text, sourceLang, targetLang, service string) ([]Service, error) {
+// recordHistory=false 供「偵測語言」等輔助呼叫使用：只翻譯、不寫入歷史
+//（否則偵測固定走 Google，會在歷史塞滿使用者沒要求過的 Google 筆）。
+func (a *App) Translate(text, sourceLang, targetLang, service string, recordHistory bool) ([]Service, error) {
 	text = strings.TrimSpace(text)
 	if text == "" {
 		return nil, fmt.Errorf("沒有可翻譯的文字")
@@ -240,11 +248,7 @@ func (a *App) Translate(text, sourceLang, targetLang, service string) ([]Service
 				services = append(services, a.translateAI(text, sourceLang, targetLang, cfg.LLM))
 			}
 		}
-		// 一個都沒勾選時，保底跑 Google + 彩雲（免 key 可用）
-		if len(services) == 0 {
-			services = append(services, a.translateGoogle(text, sourceLang, targetLang))
-			services = append(services, a.translateCaiyun(text, sourceLang, targetLang))
-		}
+		// 一個都沒勾選時不偷打免 key 引擎：未許可的服務一律不發請求。
 	case "google":
 		services = append(services, a.translateGoogle(text, sourceLang, targetLang))
 	case "caiyun":
@@ -278,15 +282,8 @@ func (a *App) Translate(text, sourceLang, targetLang, service string) ([]Service
 		}
 	}
 
-	// 歷史（只記錄 auto / 單一服務的成功結果）
-	if service == "auto" {
-		for _, s := range services {
-			if s.OK {
-				history.Add(text, s.Text, sourceLang, targetLang, s.Name)
-				break
-			}
-		}
-	} else {
+	// 歷史（只記錄 auto / 單一服務的成功結果）；recordHistory=false（偵測語言等）不記
+	if recordHistory {
 		for _, s := range services {
 			if s.OK {
 				history.Add(text, s.Text, sourceLang, targetLang, s.Name)
@@ -295,6 +292,13 @@ func (a *App) Translate(text, sourceLang, targetLang, service string) ([]Service
 		}
 	}
 	return services, nil
+}
+
+// DetectLang 本地粗判來源語言（假名→ja、漢字→繁/簡、西文→en），
+// 純離線、不發任何 API 請求。供「偵測語言」按鈕用，取代過去借道 Google 的做法。
+// 回傳 "" 表示無法判定（交給服務端 auto）。
+func (a *App) DetectLang(text string) string {
+	return translate.Detect(strings.TrimSpace(text))
 }
 
 func (a *App) translateGoogle(text, from, to string) Service {

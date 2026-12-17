@@ -582,7 +582,9 @@ function bindEvents() {
       if (e.target.classList.contains("svc-model") || e.target.closest(".svc-detail")) return;
       const detail = el.querySelector(".svc-detail");
       if (detail) {
-        detail.style.display = detail.style.display === "none" ? "block" : "none";
+        const open = detail.style.display === "none";
+        detail.style.display = open ? "block" : "none";
+        el.classList.toggle("open", open);
         fitWindowHeight();
       }
     });
@@ -806,13 +808,10 @@ function bindEvents() {
 
 // 依「設定頁勾選顯示」的 Services[name].Enabled，決定服務列哪些行顯示。
 // 對照 HTML 全部 7 行：被勾選的顯示、其餘一律隱藏（用 class 而非 inline style，
-// 避免被 CSS 覆寫）。
+// 避免被 CSS 覆寫）。未勾選的服務不顯示也不請求 — 不預設補 Google/彩雲。
 function applyServiceRows() {
   const allNames = ["google", "caiyun", "kingsoft", "microsoft", "deepl", "ollama", "ai"];
   const visible = allNames.filter(n => state.cfg && state.cfg.Services && state.cfg.Services[n] && state.cfg.Services[n].Enabled);
-  // 沒有任何勾選時，服務列「顯示」預設兩行（google/caiyun），
-  // 但只改顯示、不動 state.cfg，避免偷改的 Enabled 被隨下次存檔寫進設定檔。
-  if (visible.length === 0) visible.push("google", "caiyun");
   const set = new Set(visible);
   allNames.forEach(n => {
     const el = document.querySelector(`.svc[data-svc="${n}"]`);
@@ -1090,12 +1089,12 @@ function shortErr(msg) {
 }
 
 async function detectSourceLang(text) {
-  const res = await A("Translate", text, "auto", $("#targetLang").value, "google");
-  const found = (res || []).find(s => s.ok && s.detected_lang);
-  if (found) {
+  // 本地偵測語言（Go 端 DetectLang：假名/漢字/西文統計），零網路請求。
+  // 不借道 Google — 未勾選的服務不準發請求。
+  const code = await A("DetectLang", text);
+  if (code) {
     const btn = $("#btnDetect");
-    const langCode = found.detected_lang;
-    btn.textContent = LANG_NAME[langCode] || langCode;
+    btn.textContent = LANG_NAME[code] || code;
     btn.dataset.detected = "true";
     btn.disabled = true;
     btn.classList.add("detecting");
@@ -1153,7 +1152,7 @@ async function translateNow() {
   await Promise.all($$(".svc:not(.hidden)").map(async el => {
     const svc = el.dataset.svc;
     try {
-      const results = await A("Translate", text, sourceLang, targetLang, svc);
+      const results = await A("Translate", text, sourceLang, targetLang, svc, true);
       if (results && results.length > 0) {
         const r = results[0];
         const ms = el.querySelector(".svc-ms");

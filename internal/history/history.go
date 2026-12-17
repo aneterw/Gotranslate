@@ -99,10 +99,23 @@ func SetLimit(n int) {
 }
 
 // Add 插入一筆歷史（FIFO，超出上限淘汰最舊的）。
+// 同文同語言對（source + source_lang + target_lang）的舊筆不重複新增，
+// 原地覆蓋 target / service / created_at（保留原 id，順序不變）。
 func Add(source, target, sourceLang, targetLang, service string) {
 	mu.Lock()
 	defer mu.Unlock()
 	ensureLoaded()
+	for i := range entries {
+		if entries[i].Source == source &&
+			entries[i].SourceLang == sourceLang &&
+			entries[i].TargetLang == targetLang {
+			entries[i].Target = target
+			entries[i].Service = service
+			entries[i].CreatedAt = time.Now()
+			persist()
+			return
+		}
+	}
 	nextID++
 	entries = append(entries, Entry{
 		ID:         nextID,

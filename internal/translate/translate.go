@@ -130,9 +130,10 @@ func httpGet(ctx context.Context, apiURL string, headers map[string]string) ([]b
 
 // googleRetry 對 Google 端點的暫時性錯誤（5xx/429/逾時）重試，
 // 因為該免費端點偶爾回 500，重試通常可成功。
+// 共試 2 次（首次 + 重試 1 次，間隔 400ms）；限流等錯誤重試 1 次仍會迅速放棄。
 func googleRetry(ctx context.Context, fn func() error) error {
 	var lastErr error
-	for attempt := 0; attempt < 4; attempt++ {
+	for attempt := 0; attempt < 2; attempt++ {
 		if attempt > 0 {
 			select {
 			case <-ctx.Done():
@@ -153,21 +154,40 @@ func googleRetry(ctx context.Context, fn func() error) error {
 }
 
 // isPermanentErr 判斷是否為不應重試的錯誤（語義錯誤、空結果等）。
+// Google 回 HTML 錯誤頁（限流）或 4xx/5xx 暫時性錯誤值得重試。
 func isPermanentErr(err error) bool {
 	if err == nil {
 		return false
 	}
 	msg := err.Error()
-	for _, s := range []string{"解析失敗", "結果為空", "回應為空", "沒有可翻譯"} {
+	for _, s := range []string{"結果為空", "回應為空", "沒有可翻譯"} {
 		if strings.Contains(msg, s) {
 			return true
 		}
 	}
-	// 非暫時性 HTTP 狀態（如 400/404/403）不重試
-	if strings.Contains(msg, "回傳 400") || strings.Contains(msg, "回傳 403") || strings.Contains(msg, "回傳 404") {
+	// 4xx 永久錯誤不重試；429/5xx 是暫時性，重試。
+	if strings.Contains(msg, "回傳 4") && !strings.Contains(msg, "回傳 429") {
+		return true
+	}
+	if strings.Contains(msg, "HTTP 400") || strings.Contains(msg, "HTTP 403") || strings.Contains(msg, "HTTP 404") {
 		return true
 	}
 	return false
+}
+
+// curlHTTPCode 從 curl 輸出（含 stderr）抓 "The requested URL returned error: NNN"，
+// 轉成清楚的錯誤描述；抓不到回傳空字串。
+func curlHTTPCode(output string) string {
+	const marker = "The requested URL returned error:"
+	i := strings.Index(output, marker)
+	if i < 0 {
+		return ""
+	}
+	code := strings.TrimSpace(output[i+len(marker):])
+	if code == "" {
+		return ""
+	}
+	return "HTTP " + code
 }
 
 // GoogleTranslate 將單行文字送 Google 免費端點翻譯。
@@ -189,13 +209,17 @@ func GoogleTranslate(ctx context.Context, from, to, text string) (string, string
 	var detectedLang string
 	err := googleRetry(ctx, func() error {
 		cmd := exec.CommandContext(ctx, "curl.exe",
-			"-s", "-S", "--max-time", "15",
+			"-s", "-S", "-f", "--max-time", "15",
 			"-H", "User-Agent: Mozilla/5.0",
 			u,
 		)
 		cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-		out, err := cmd.Output()
+		out, err := cmd.CombinedOutput()
 		if err != nil {
+			// -f：4xx/5xx 時 curl 回非零，stderr 印 "The requested URL returned error: NNN"
+			if code := curlHTTPCode(string(out)); code != "" {
+				return fmt.Errorf("Google 請求被拒（%s）：可能被限流或 IP 遭到封鎖，稍後再試", code)
+			}
 			return fmt.Errorf("curl: %w", err)
 		}
 		var raw []any
@@ -204,7 +228,8 @@ func GoogleTranslate(ctx context.Context, from, to, text string) (string, string
 			if len(snip) > 120 {
 				snip = snip[:120] + "…"
 			}
-			return fmt.Errorf("Google 回應解析失敗: %s", snip)
+			// 回 200 卻不是 JSON（罕見，可能是代理改寫回應）：同樣視為暫時性重試
+			return fmt.Errorf("Google 回應非 JSON（%s）", snip)
 		}
 		if len(raw) == 0 {
 			return fmt.Errorf("Google 回應為空")
