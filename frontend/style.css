@@ -242,15 +242,12 @@ html, body {
 .svc-name { font-size: 14px; flex: 1; font-weight: 500; }
 .svc-time { font-size: 12px; color: var(--text-dim); }
 .svc-ms { font-variant-numeric: tabular-nums; }
-/* 與語言列下拉鍵同規格，置於服务列垂直中間 */
+/* 展開開關：chevron 置中；列展開時翻轉向上 */
 .svc-toggle {
   background: var(--card);
   border: 1px solid var(--border);
   border-radius: 8px;
-  color: var(--text);
-  padding: 8px 10px;
-  font-size: 14px;
-  line-height: 1;
+  color: var(--text-dim);
   width: 36px;
   height: 36px;
   display: flex;
@@ -258,7 +255,12 @@ html, body {
   justify-content: center;
   align-self: center;
   flex-shrink: 0;
+  padding: 0;
 }
+.svc-toggle svg { transition: transform .2s ease; }
+.svc:hover .svc-toggle { color: var(--text); }
+.svc.open .svc-toggle { color: var(--accent); }
+.svc.open .svc-toggle svg { transform: rotate(180deg); }
 .svc-toggle:hover { background: var(--card-hover); }
 .svc-toggle.detecting {
   opacity: 0.5;
