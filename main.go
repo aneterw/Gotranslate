@@ -39,20 +39,22 @@ var iconData []byte
 var buildID = "dev"
 
 func main() {
-	// 單實例：兩支 GoTranslate 同時存在會共寫同一個 WebView2 使用者資料目錄，
-	// 後開的那支頁面載入不了（按鈕全沒反應）並互相覆蓋 config.json。
-	// 重複啟動時彈提示並直接退出。
-	if !acquireSingleInstance() {
-		return
-	}
-	defer releaseSingleInstance()
-
-	// 所有 log.Printf（[config]、[tts] 等）同時寫進 %APPDATA%\GoTranslate\go.log，
-	// GUI 版（無終端）也能事後查看存檔／朗讀記錄。
+	// log 初始化放最前：被單例鎖擋掉的重複啟動也要在 go.log 留痕跡，
+	// 否則「新啟動被擋、無 log、以為舊例在跑」會長期誤診（2026-12-18 事故）。
 	if f, err := os.OpenFile(filepath.Join(config.ConfigPath(), "..", "go.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644); err == nil {
 		log.SetOutput(io.MultiWriter(os.Stderr, f))
 		defer f.Close()
 	}
+
+	// 單實例：兩支 GoTranslate 同時存在會共寫同一個 WebView2 使用者資料目錄，
+	// 後開的那支頁面載入不了（按鈕全沒反應）並互相覆蓋 config.json。
+	// 重複啟動時彈提示並直接退出。
+	if !acquireSingleInstance() {
+		log.Printf("[single] 被單例鎖擋下：GoTranslate 已在執行，此例退出")
+		return
+	}
+	defer releaseSingleInstance()
+
 	// 版本戳記：每次啟動印出 build id，出問題時一眼看出跑的是哪一版，
 	// 避免「改了源码卻在跑舊 exe」的長期誤診。
 	log.Printf("[build] start id=%q exe=%s", buildID, os.Args[0])

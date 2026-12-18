@@ -63,30 +63,32 @@ func (a *App) StopTray() {
 }
 
 // trayOnReady 是 systray 就緒回調：設圖示、掛左鍵、建選單（依 UI 語言）。
+// **所有回調一律「即發即忘」丟獨立 goroutine**：systray 選單 item 回調同步
+// 跑在 TrackPopupMenu 的 modal 訊息循環上（systray OS 執行緒）。該處任何
+// 阻塞工作（sleep、截圖、跨執行緒 COM、Wails 呼叫落回路徑）都會讓 systray
+// 執行緒離開訊息泵 → 之後右鍵永遠彈不出選單、左鍵無效、選單「退出」也關不
+// 掉（2026-12-18 事故：藏盤後托盤全癱，只剩獨立 hotkey 執行緒能救回視窗）。
 func (a *App) trayOnReady() {
 	systray.SetIcon(a.trayIconBytes)
 	systray.SetOnClick(func(_ systray.IMenu) {
-		a.trayShowMain()
+		go a.trayShowMain()
 	})
 	t := trayTexts()
 	mOpen := systray.AddMenuItem(t.Open, t.OpenTip)
 	mOpen.Click(func() {
-		a.trayShowMain()
+		go a.trayShowMain()
 	})
 	mOpen.SetIcon(menuIconOpen)
 
 	mShot := systray.AddMenuItem(t.Shot, t.ShotTip)
 	mShot.Click(func() {
-		a.trayScreenshot()
+		go a.trayScreenshot()
 	})
 	mShot.SetIcon(menuIconScreenshot)
 
 	mHide := systray.AddMenuItem(t.Hide, t.HideTip)
 	mHide.Click(func() {
-		if a.ctx != nil {
-			runtime.WindowHide(a.ctx)
-			log.Printf("[tray] 選單 → 隱藏視窗")
-		}
+		go a.trayHide()
 	})
 	mHide.SetIcon(menuIconHide)
 
@@ -94,12 +96,7 @@ func (a *App) trayOnReady() {
 
 	mExit := systray.AddMenuItem(t.Exit, t.ExitTip)
 	mExit.Click(func() {
-		log.Printf("[tray] 選單 → 退出")
-		if a.ctx != nil {
-			// forceQuit：放行 OnBeforeClose（否則 runtime.Quit 重觸發時被關閉攔截擋住，退出不了）
-			a.forceQuit = true
-			runtime.Quit(a.ctx)
-		}
+		go a.trayQuit()
 	})
 	mExit.SetIcon(menuIconExit)
 }
@@ -119,13 +116,35 @@ func (a *App) trayScreenshot() {
 	runtime.EventsEmit(a.ctx, "gt:tray-screenshot", shot)
 }
 
+// trayHide：托盤「隱藏」→ 主視窗藏到托盤。Win32 ShowWindow(SW_HIDE) 直做
+// （Wails WindowHide 本身也是純 Win32 SW_HIDE，非 COM）；HWND 找不到落回 Wails。
+func (a *App) trayHide() {
+	if !hideMainWin32() && a.ctx != nil {
+		runtime.WindowHide(a.ctx)
+	}
+	log.Printf("[tray] 選單 → 隱藏視窗")
+}
+
+// trayQuit：托盤「退出」→ forceQuit 放行 OnBeforeClose（不彈三選一）後走
+// Wails 正常關閉路徑（退出清理 WebView2）。在獨立 goroutine 跑，systray
+// 執行緒不等它。
+func (a *App) trayQuit() {
+	if a.ctx == nil {
+		return
+	}
+	log.Printf("[tray] 選單 → 退出")
+	a.forceQuit = true
+	runtime.Quit(a.ctx)
+}
+
 // trayOnExit 是 systray 結束回調。
 func (a *App) trayOnExit() {
 	log.Printf("[tray] systray 已結束")
 }
 
-// trayShowMain：托盤左鍵 → 顯示主視窗。
-// 走 Win32 SW_RESTORE（最小化/隱藏都能救回；HWND 找不到落回 Wails）。
+// trayShowMain：托盤左鍵 → 顯示主視窗。走 Win32 SW_RESTORE（最小化/隱藏
+// 都能救回；HWND 找不到落回 Wails WindowShow＝純 Win32 SetWindowPos，安全）。
+// 由 systray 回調派出的獨立 goroutine 呼叫。
 func (a *App) trayShowMain() {
 	if a.ctx == nil {
 		return

@@ -14,6 +14,7 @@ func isMinimised() bool                              { return false }
 func normalWindowRect() (int, int, int, int, bool)    { return 0, 0, 0, 0, false }
 func setMainWindowSizePhysical(int, int, int, int) bool { return false }
 func showMainWin32() bool                             { return false }
+func hideMainWin32() bool                              { return false }
 func restoreFromMinimise()                            {}
 func setWindowIconFromBytes([]byte) bool              { return false }
 

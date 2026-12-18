@@ -257,6 +257,19 @@ func showMainWin32() bool {
 	return true
 }
 
+// hideMainWin32 隱藏主視窗（Win32 SW_HIDE）——托盤選單 handler 跑在 systray
+// 訊息執行緒，絕不能在該執行緒碰 Wails/WebView2 COM（跨執行緒 COM 死鎖會把
+// systray 執行緒卡死，之後右鍵永遠彈不出選單，2026-12-18 事故）。
+// 同程序內對主視窗 Send/PostMessage 非同步、不阻塞。
+func hideMainWin32() bool {
+	hwnd := findMainHwnd()
+	if hwnd == 0 {
+		return false
+	}
+	procShowWindow.Call(hwnd, swHide)
+	return true
+}
+
 // restoreFromMinimise 主視窗最小化/隱藏時先還原＋顯示（截圖流程前置：
 // 最小化視窗 resize/量測全無效，SW_RESTORE 才能救回來）。
 func restoreFromMinimise() {
