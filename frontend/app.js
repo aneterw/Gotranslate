@@ -71,6 +71,7 @@ function normalizeCfg(c) {
     SourceLang: pick("source_lang", "SourceLang"),
     TargetLang: pick("target_lang", "TargetLang"),
     FontFamily: pick("font_family", "FontFamily") || "",
+    Zoom: pick("ui_zoom", "Zoom") || 1,
     HistoryLimit: pick("history_limit", "HistoryLimit"),
     RunAtStartup: pick("run_at_startup", "RunAtStartup") === true,
     StartupMode: pick("startup_mode", "StartupMode") || "window",
@@ -156,6 +157,13 @@ let lastWatchContent = 0;
 // 「上方固定欄位 + 所有顯示的服務 banner + 其結果欄」並設定視窗高度。
 // selectOpenGuard：下拉清單展開時（select 獲焦）暫停自動調高 —
 // 視窗大小一變，原生下拉視口就關閉（「展開就彈回去」），2026-12-16 事故。
+// 目前套用的介面放大倍率（documentElement.style.zoom）。fit 計算用。
+// 未放大時 style.zoom 為空 → 回 1。
+function effectiveZoom() {
+  const z = parseFloat(document.documentElement.style.zoom);
+  return isFinite(z) && z > 0 ? z : 1;
+}
+
 function selectIsActive() {
   const ae = document.activeElement;
   return !!(ae && ae.tagName === "SELECT");
@@ -169,17 +177,20 @@ async function fitWindowHeightExact() {
   // 語言下拉展開中不調視窗，原生下拉才會保持開啟
   if (selectIsActive()) return;
   await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-  const content = computeContentHeight();
+  const z = effectiveZoom(); // 介面放大倍率：innerHeight/offsetHeight 是未放大 CSS px(=DIP)，
+  // 真實渲染 = 邏輯 × z（headless Edge 實證）。window 高度要按渲染後值撐開，否則放大時底部裁切。
+  const content = Math.ceil(computeContentHeight() * z); // 傳 Go 的內容高度（渲染後 DIP）
   const avail = Math.round(screen.availHeight || 0);
   // clamped = 權威值：Go 端把視窗外框卡到「螢幕可用高度」時回 true，代表內容
   // 放不進視口、必然溢出。不靠 WebView 可能回 0 的 screen.availHeight。
   let clamped = false;
   try {
+    // inner 傳「未放大」window.innerHeight（=DIP）：Go 用它反推標題列 chrome（outer−inner，皆 DIP）。
     clamped = !!(await A("FitWindowHeight", content, window.innerHeight, avail));
   } catch (e) { /* binding 尚未就緒 */ }
   // 等視窗 resize 穩定（兩幀），innerHeight 反映 clamp 後的實際視口。
   await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-  // 需滾動：Go 已卡視窗（clamped），或內容比視口高（未卡住的兜底）。
+  // 需滾動：Go 已卡視窗（clamped），或「渲染後內容」比「未放大視口」高（未卡住的兜底）。
   const needScroll = clamped || content > window.innerHeight + 4;
   document.body.classList.toggle("svc-scroll", needScroll);
   // 收斂不靠 CSS flex cascade（實測 srH=srScroll → flex 鏈沒生效）。
@@ -188,10 +199,14 @@ async function fitWindowHeightExact() {
   const app = $(".app");
   const sr = document.getElementById("serviceRows");
   if (needScroll) {
-    if (app) { app.style.height = window.innerHeight + "px"; app.style.minHeight = "0"; }
+    // innerHeight 是未縮放物理客戶區 px；style.height 是 CSS px（渲染再 ×z）。
+    // 鎖視口高：innerHeight/z CSS px → 渲染 = 剛好滿客戶區。
+    const z2 = effectiveZoom();
+    if (app) { app.style.height = (window.innerHeight / z2) + "px"; app.style.minHeight = "0"; }
     if (sr) {
-      const top = sr.getBoundingClientRect().top;
-      sr.style.height = Math.max(120, Math.floor(window.innerHeight - top - 8)) + "px";
+      // getBoundingClientRect 是渲染後 px（×z）；除以 z 換回 CSS px 再算盒高。
+      const topLogical = sr.getBoundingClientRect().top / z2;
+      sr.style.height = Math.max(120, Math.floor(window.innerHeight / z2 - topLogical - 8)) + "px";
       sr.style.overflowY = "auto";
     }
   } else {
@@ -235,7 +250,7 @@ function startHeightWatch() {
     // 不輪詢重算（避免每 400ms 轟炸 SetSize 造成視窗抖動／回彈）。
     // 內容變化（展開/收結果欄）由 translateNow / toggle 主動觸發 fit，不靠看門狗。
     if (document.body.classList.contains("svc-scroll")) return;
-    const content = computeContentHeight();
+    const content = computeContentHeight() * effectiveZoom(); // ×z 換渲染後高度，與 innerHeight（不隨 zoom 變）同單位
     if (Math.abs(content - window.innerHeight) > 2) fitWindowHeightExact();
   }, 400);
 }
@@ -288,6 +303,8 @@ async function initInner() {
   // JS 版本戳記：跟後端 [build] 戳記配對，一眼確認 WebView2 跑的是新版 JS
   //（快取舊 JS 時，後端 [build] 是新版、[frontend] 會缺或顯示舊版號）
   try { A("LogFrontend", "js-boot v=20261216b appendChild=" + (typeof renderHistory === "function")); } catch (_) {}
+  // 設定頁最下方「版本」列：後端 GetVersion（AppVersion＋buildID）
+  try { A("GetVersion").then(v => { if (v) $("#appVersion").textContent = v; }).catch(() => {}); } catch (_) {}
 }
 
 // 等 Wails binding 就緒再 init（Wails 注入 window.go 比 DOMContentLoaded 晚）
@@ -370,6 +387,9 @@ function applyCfg(cfg) {
   const fontSel = $("#cfgFontFamily");
   if (fontSel) fontSel.value = cfg.FontFamily || "";
   document.body.style.fontFamily = cfg.FontFamily || "";
+  // 介面放大
+  $("#cfgUiZoom").value = String(cfg.Zoom || 1);
+  applyZoom(cfg.Zoom || 1);
   // 服務列的在地模型下拉同步為設定檔已選模型，不必再次選擇
   const ollamaSel = $("#ollamaModel");
   if (ollamaSel && cfg.Ollama && cfg.Ollama.Model) ollamaSel.value = cfg.Ollama.Model;
@@ -998,6 +1018,7 @@ function collectCfgFromForm() {
     TargetLang: $("#targetLang").value || base.TargetLang || "zh-Hant",
     AlwaysOnTop: base.AlwaysOnTop,
     FontFamily: base.FontFamily || "",
+    Zoom: $("#cfgUiZoom") ? parseFloat($("#cfgUiZoom").value) : (base.Zoom || 1),
     HistoryLimit: base.HistoryLimit || 200,
     Services: base.Services || {},
     Ollama: base.Ollama || {},
@@ -1077,6 +1098,7 @@ function bindAutoSave() {
     "cfgRunAtStartup", "cfgStartupMode", "cfgHotkeyMain", "cfgHotkeyShot",
     "cfgTtsEngine", "cfgTtsVoiceMode", "cfgTtsVoice", "cfgTtsVoiceZh", "cfgTtsVoiceEn", "cfgTtsVoiceJa", "cfgTtsEdgeVoice", "cfgTtsPlayer", "cfgTtsSpeed",
     "cfgUiLanguage",
+    "cfgUiZoom",
   ];
   ids.forEach(id => {
     const el = document.getElementById(id);
@@ -1095,6 +1117,10 @@ function bindAutoSave() {
     syncLangDefaults();
     fitWindowHeight();
   });
+  // 介面放大：選單一變立即 zoom 整頁（存檔由 autoSave 處理）
+  $("#cfgUiZoom").addEventListener("change", (e) => {
+    applyZoom(e.target.value);
+  });
 }
 
 // 轉成後端 JSON tag（snake_case）格式。Go 的 encoding/json 對有 tag 的欄位
@@ -1106,6 +1132,7 @@ function toWireConfig(cfg) {
   const wire = {
     language: cfg.Language || "zh-TW",
     font_family: cfg.FontFamily || "",
+    ui_zoom: cfg.Zoom || 1,
     auto_translate: !!cfg.AutoTranslate,
     source_lang: cfg.SourceLang || "",
     target_lang: cfg.TargetLang || "zh-Hant",
@@ -1410,6 +1437,22 @@ window._serviceLabelMap = function () {
 // 語言預設：來源語言一律預設 auto（自動識別），目標語言跟介面語言走。
 // 啟動回填與介面語言切換時都套用（切介面語言＝想用該語言看結果，目標語同步跟）。
 const UI_LANG_TARGET = { "zh-TW": "zh-Hant", "zh-CN": "zh-Hans", "en": "en", "ja": "ja" };
+// 介面放大：整頁 zoom 套到 <html>（WebView2/Chromium 支援）。
+// 1.0 時清掉、恢復瀏覽器預設，不留殘值。套完觸發一次視窗高度重算——
+// 放大後內容更高，視窗要跟著撐開（設定頁開啟時 guard 擋住，關閉時會補算）。
+// 介面放大：整頁 zoom 套到 <html>（WebView2/Chromium 支援）。
+// 實證（headless Edge 三探针）：innerHeight/offsetHeight/vh 不隨 zoom 變，
+// 真實渲染 = ×z。所以同步 CSS 變數 --ui-zoom 給「蓋滿視口」的尺寸（÷z），
+// 並觸發視窗高度重算（fit 計算已 ×z，見 fitWindowHeightExact）。
+function applyZoom(zoom) {
+  const z = parseFloat(zoom);
+  const html = document.documentElement;
+  if (!isFinite(z) || z <= 0) { html.style.zoom = ""; html.style.setProperty("--ui-zoom", "1"); return; }
+  html.style.zoom = z === 1 ? "" : String(z);
+  html.style.setProperty("--ui-zoom", String(z === 1 ? 1 : z));
+  fitWindowHeight();
+}
+
 function syncLangDefaults() {
   const t = UI_LANG_TARGET[i18nLang()] || "zh-Hant";
   const s = $("#sourceLang");

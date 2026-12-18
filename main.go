@@ -58,6 +58,7 @@ func main() {
 	log.Printf("[build] start id=%q exe=%s", buildID, os.Args[0])
 
 	a := app.NewApp()
+	a.SetBuildID(buildID) // 設定頁最下方「版本」顯示（跟 go.log 戳記同值）
 
 	// WebView2 殘留清理：啟動時清舊 session 孤兒（父 PID 已死的 msedgewebview2）
 	app.KillOrphanWebView2()
@@ -67,16 +68,16 @@ func main() {
 	defer a.StopTray()
 
 	err := wails.Run(&options.App{
-		Title:      "GoTranslate",
-		Width:      400,
-		Height:     560,
-		MinWidth:   400,
-		MinHeight:  260,
-		Assets:     frontend,
+		Title:         "GoTranslate",
+		Width:         400,
+		Height:        560,
+		MinWidth:      400,
+		MinHeight:     260,
+		Assets:        frontend,
 		OnStartup:     a.Startup,
 		OnShutdown:    a.Shutdown,
 		OnBeforeClose: a.OnBeforeClose,
-		Bind:       []interface{}{a},
+		Bind:          []interface{}{a},
 		Windows: &windows.Options{
 			WebviewIsTransparent: false,
 			WindowIsTranslucent:  false,
