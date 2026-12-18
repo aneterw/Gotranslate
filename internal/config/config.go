@@ -73,9 +73,10 @@ type TTSConfig struct {
 // Config 是 GoTranslate 的完整設定。
 type Config struct {
 	// 介面
-	AlwaysOnTop bool   `json:"always_on_top"`
-	Language    string `json:"language"`    // UI 語言，預設 "zh-TW"
-	FontFamily  string `json:"font_family"` // 介面字型，空 = 系統預設
+	AlwaysOnTop bool    `json:"always_on_top"`
+	Language    string  `json:"language"`    // UI 語言，預設 "zh-TW"
+	FontFamily  string  `json:"font_family"` // 介面字型，空 = 系統預設
+	Zoom        float64 `json:"ui_zoom"`     // 介面放大倍率 1.0–1.3（步 0.05），預設 1.0
 
 	// 翻譯
 	AutoTranslate bool                     `json:"auto_translate"` // 自動翻譯（輸入即翻）
@@ -113,6 +114,7 @@ var defaultConfig = Config{
 	AlwaysOnTop:   false,
 	Language:      "zh-TW",
 	FontFamily:    "",
+	Zoom:          1.0,
 	AutoTranslate: true,
 	NaturalMode:   false,
 	SourceLang:    "", // 自動偵測
@@ -146,11 +148,11 @@ var defaultConfig = Config{
 		Player:    "webview",
 		Speed:     "1.15",
 	},
-	HistoryLimit: 200,
-	RunAtStartup: false,
-	StartupMode:  "window",
-	HotkeyMain:   "Alt+=",
-	HotkeyShot:   "Alt+-",
+	HistoryLimit:  200,
+	RunAtStartup:  false,
+	StartupMode:   "window",
+	HotkeyMain:    "Alt+=",
+	HotkeyShot:    "Alt+-",
 	CloseBehavior: "ask",
 }
 
@@ -194,6 +196,9 @@ func Load() (*Config, error) {
 	// 補上預設值
 	if cfg.Language == "" {
 		cfg.Language = defaultConfig.Language
+	}
+	if cfg.Zoom <= 0 {
+		cfg.Zoom = defaultConfig.Zoom
 	}
 	if cfg.TargetLang == "" {
 		cfg.TargetLang = defaultConfig.TargetLang

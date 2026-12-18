@@ -30,9 +30,10 @@ type App struct {
 	ctx context.Context
 	// 內建截圖：BeginScreenShot 前記住的視窗狀態，EndScreenShot 時還原
 	savedX, savedY, savedW, savedH int
-	savedStatePhys bool // 截圖前狀態是否 Win32 物理像素（EndScreenShot 走哪條還原路）
-	lastShot          string // 最近一次截圖（base64 PNG），供前端選區後裁剪
+	savedStatePhys                 bool   // 截圖前狀態是否 Win32 物理像素（EndScreenShot 走哪條還原路）
+	lastShot                       string // 最近一次截圖（base64 PNG），供前端選區後裁剪
 	trayIconBytes                  []byte // embed 的 ico 內容，托盤圖示用（tray.go）
+	buildID                        string // main.go 注入（ldflags -X main.buildID），GetVersion 顯示用
 	// 全域快捷鍵（hotkey.go）：id 1=主畫面、id 2=截圖 OCR
 	hotkeys    *HotkeyState
 	hotkeyMain string
@@ -151,6 +152,20 @@ func (a *App) SetAutoStart(enabled, trayMode bool) error {
 // GetAutoStart 回傳 Run 鍵是否已註冊本 APP。
 func (a *App) GetAutoStart() bool {
 	return AutoStartEnabled()
+}
+
+// SetBuildID 由 main.go 注入 buildID（main 包 ldflags 變數），GetVersion 顯示用。
+func (a *App) SetBuildID(id string) {
+	a.buildID = id
+}
+
+// GetVersion 回傳「版本名稱」：AppVersion（跟 ISCC 同步）＋ buildID（go.log 戳記）。
+// 前端設定頁最下方顯示；dev build 時 buildID 留空就只顯示 AppVersion。
+func (a *App) GetVersion() string {
+	if a.buildID == "" || a.buildID == "dev" {
+		return AppVersion
+	}
+	return AppVersion + "（" + a.buildID + "）"
 }
 
 // =====================================================================
@@ -327,7 +342,7 @@ func (a *App) RevealScreenShot() {
 }
 
 // EndScreenShot 結束選區：視窗縮回正常尺寸、**置中於整個虛擬桌面（偏上 1/3 處）**
-//（前端選完區或按 Esc 後呼叫）。
+// （前端選完區或按 Esc 後呼叫）。
 func (a *App) EndScreenShot() {
 	if a.lastShot == "" {
 		return
