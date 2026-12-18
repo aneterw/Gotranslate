@@ -1679,17 +1679,24 @@ function openShotSelect(shot) {
   ov.appendChild(img);
   // contain 版式：圖片等比 letterbox，算出顯示區左上角 (dx,dy) 與縮放比 (scale)。
   // 即使視窗沒放大成全屏，選取依然可用、裁切座標也準確。
+  // 座標空間（CSS zoom 實證，_research/zoommouse.html）：
+  //   - getBoundingClientRect 與真實滑鼠 clientX/Y 都在「放大後」（物理/DIP）空間；
+  //   - clientWidth 與 style.*（布局）在未放大空間，渲染 = 布局 ×z。
+  // 所以統一用放大後空間算 scale/dx/dy；style 值要 ÷z 換回布局 px。
+  // z=1 時兩空間重疊，行為不變。
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
   let dx = 0, dy = 0, scale = 1;
+  const stylePx = v => v / effectiveZoom(); // 放大後 px → 布局 px
   function fitLayout() {
-    const cw = ov.clientWidth || 1, ch = ov.clientHeight || 1;
+    const r = ov.getBoundingClientRect(); // 放大後物理 px
+    const cw = r.width || 1, ch = r.height || 1;
     scale = Math.min(cw / shot.width, ch / shot.height);
     dx = (cw - shot.width * scale) / 2;
     dy = (ch - shot.height * scale) / 2;
-    img.style.left = dx + "px";
-    img.style.top = dy + "px";
-    img.style.width = (shot.width * scale) + "px";
-    img.style.height = (shot.height * scale) + "px";
+    img.style.left = stylePx(dx) + "px";
+    img.style.top = stylePx(dy) + "px";
+    img.style.width = stylePx(shot.width * scale) + "px";
+    img.style.height = stylePx(shot.height * scale) + "px";
   }
   const rect = document.createElement("div");
   rect.style.cssText = "position:absolute;display:none;border:2px solid #4f8cff;box-shadow:0 0 0 99999px rgba(0,0,0,.45);pointer-events:none;";
@@ -1742,10 +1749,10 @@ function openShotSelect(shot) {
     if (!dragging) return;
     const x1 = clamp(e.clientX - dx, 0, shot.width * scale);
     const y1 = clamp(e.clientY - dy, 0, shot.height * scale);
-    rect.style.left = (dx + Math.min(x0, x1)) + "px";
-    rect.style.top = (dy + Math.min(y0, y1)) + "px";
-    rect.style.width = Math.abs(x1 - x0) + "px";
-    rect.style.height = Math.abs(y1 - y0) + "px";
+    rect.style.left = stylePx(dx + Math.min(x0, x1)) + "px";
+    rect.style.top = stylePx(dy + Math.min(y0, y1)) + "px";
+    rect.style.width = stylePx(Math.abs(x1 - x0)) + "px";
+    rect.style.height = stylePx(Math.abs(y1 - y0)) + "px";
   });
   ov.addEventListener("mouseup", (e) => {
     if (!dragging) return;
